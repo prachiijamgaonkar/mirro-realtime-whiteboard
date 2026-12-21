@@ -162,6 +162,25 @@ export class Engine {
   setSelection(ids: string[]) { this.selection = new Set(ids); this.invalidate(); this.onChange(); }
   setTool(t: Tool) { this.tool = t; this.onTool(t); this.canvas.style.cursor = t === 'select' ? 'default' : t === 'hand' ? 'grab' : 'crosshair'; }
 
+  // ------------------------------------------------------------ export / templates helpers
+  /** Run several edits as ONE local transaction (one undo step). */
+  runLocal(fn: () => void) { this.undo.stopCapturing(); this.tx(fn); this.undo.stopCapturing(); }
+  wrapText(text: string, maxW: number, size = 16) { this.ctx.save(); this.ctx.font = `${size}px system-ui, sans-serif`; const r = wrap(this.ctx, text, maxW); this.ctx.restore(); return r; }
+  edgeBetween(a: Obj, b: Obj): [number, number, number, number] {
+    const p = edgePoint(a, [b.x + b.w / 2, b.y + b.h / 2]), q = edgePoint(b, [a.x + a.w / 2, a.y + a.h / 2]);
+    return [p[0], p[1], q[0], q[1]];
+  }
+  /** Draw the whole board (not just the viewport) into a fresh canvas, reusing the on-screen renderer. */
+  renderExport(b: { x1: number; y1: number; w: number; h: number }, scale: number): HTMLCanvasElement {
+    this.refresh();
+    const cv = document.createElement('canvas'); cv.width = Math.ceil(b.w * scale); cv.height = Math.ceil(b.h * scale);
+    const c = cv.getContext('2d')!; c.fillStyle = '#f7f7fa'; c.fillRect(0, 0, cv.width, cv.height);
+    c.setTransform(scale, 0, 0, scale, -b.x1 * scale, -b.y1 * scale);
+    for (const o of this.list) if (o.type !== 'connector') this.drawObject(c, o, 1, false);
+    for (const o of this.list) if (o.type === 'connector') { const sg = this.connectorSeg(o); if (sg) this.drawConnector(c, sg, false, 1, o.text); }
+    return cv;
+  }
+
   // ------------------------------------------------------------ AI edits
   /** Apply an AI result as ONE local transaction: a single undo step for this user, synced to all. */
   applyAi(jobId: string, ops: AiOps, by: { id: string; name: string }) {

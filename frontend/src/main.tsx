@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client';
 import { api, getToken, setToken, colorFor } from './api';
 import { Engine, type Tool, type Peer } from './engine';
+import { exportPNG, exportSVG, exportPDF } from './export';
+import { TEMPLATES, applyTemplate } from './templates';
 import './styles.css';
 
 const useHash = () => useSyncExternalStore((cb) => { addEventListener('hashchange', cb); return () => removeEventListener('hashchange', cb); }, () => location.hash || '#/');
@@ -69,7 +71,7 @@ function BoardPage({ id }: { id: string }) {
   const [eng, setEng] = useState<Engine | null>(null);
   const [info, setInfo] = useState<any>(null); const [err, setErr] = useState('');
   const [tool, setTool] = useState<Tool>('select'); const [status, setStatus] = useState('connecting');
-  const [peers, setPeers] = useState<Peer[]>([]); const [zoom, setZoom] = useState(100); const [panel, setPanel] = useState<'' | 'share' | 'history' | 'ai' | 'comments'>('');
+  const [peers, setPeers] = useState<Peer[]>([]); const [zoom, setZoom] = useState(100); const [panel, setPanel] = useState<'' | 'share' | 'history' | 'ai' | 'comments' | 'export'>('');
   const [commentObj, setCommentObj] = useState<string | null>(null);
   const [comments, setComments] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
@@ -116,6 +118,7 @@ function BoardPage({ id }: { id: string }) {
           <div className="row" style={{ marginRight: 6 }}>{peers.slice(0, 6).map((p) => <div key={p.clientId} className="avatar" style={{ background: p.color }} title={p.name}>{p.name[0]?.toUpperCase()}</div>)}</div>
           <Bell onOpen={(bid, oid) => { if (bid === id && oid) { eng?.setSelection([oid]); setCommentObj(oid); setPanel('comments'); } else if (bid !== id) go(`#/b/${bid}`); }} />
           <button className="btn sm" style={{ background: '#7c3aed' }} onClick={() => setPanel(panel === 'ai' ? '' : 'ai')}>✨ AI</button>
+          <button className="btn ghost sm" onClick={() => setPanel(panel === 'export' ? '' : 'export')}>Export</button>
           <button className="btn ghost sm" onClick={() => setPanel(panel === 'history' ? '' : 'history')}>History</button>
           {info?.role === 'owner' && <button className="btn sm" onClick={() => setPanel(panel === 'share' ? '' : 'share')}>Share</button>}
         </div>
@@ -130,6 +133,16 @@ function BoardPage({ id }: { id: string }) {
       <div className="bottom pill"><button className="btn ghost sm" onClick={() => eng?.zoomBy(1 / 1.25)}>−</button><span style={{ minWidth: 44, textAlign: 'center' }}>{zoom}%</span><button className="btn ghost sm" onClick={() => eng?.zoomBy(1.25)}>+</button><button className="btn ghost sm" onClick={() => eng?.fit()}>Fit</button>
         <span className="muted">{eng?.stats.total ?? 0} objects</span></div>
       {panel === 'comments' && <CommentPanel id={id} objectId={commentObj} eng={eng} comments={comments} members={members} me={me} role={info?.role} reload={loadComments} onPick={setCommentObj} />}
+      {panel === 'export' && eng && (
+        <div className="panel" style={{ width: 300 }}>
+          <h3>Export</h3>
+          <div className="row"><button className="btn sm" onClick={() => exportPNG(eng, info?.board.name)}>PNG</button><button className="btn sm" onClick={() => exportSVG(eng, info?.board.name)}>SVG</button><button className="btn sm" onClick={() => exportPDF(eng, info?.board.name)}>PDF</button></div>
+          <p className="muted">Exports the whole board, not just what is on screen.</p>
+          <h3 style={{ marginTop: 14 }}>Templates</h3>
+          {TEMPLATES.map((t) => <div className="item" key={t.id}><span>{t.name}<div className="muted">{t.description}</div></span><button className="btn ghost sm" disabled={!canEdit} onClick={() => applyTemplate(eng, t)}>Insert</button></div>)}
+          {!canEdit && <p className="muted">Editors can insert templates.</p>}
+        </div>
+      )}
       {panel === 'ai' && eng && <AiPanel id={id} eng={eng} canEdit={!!canEdit} />}
       {panel === 'share' && <SharePanel id={id} />}
       {panel === 'history' && <HistoryPanel id={id} canEdit={!!canEdit} />}
