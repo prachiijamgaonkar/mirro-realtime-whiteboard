@@ -47,6 +47,8 @@ export class Engine {
   onTool: (t: Tool) => void = () => {};
   onPeers: (p: Peer[]) => void = () => {};
   onViewport: () => void = () => {};
+  onOpenComments: (id: string) => void = () => {};
+  commentCounts = new Map<string, number>(); // open (unresolved) comments per object id, filled by the UI
 
   private list: Obj[] = [];
   private byId = new Map<string, Obj>();
@@ -237,6 +239,14 @@ export class Engine {
     }
     return null;
   }
+  private badgeAt(sx: number, sy: number): string | null {
+    for (const [id, n] of this.commentCounts) {
+      const o = this.byId.get(id); if (!o || !n || o.type === 'connector') continue;
+      if (Math.hypot(sx - (o.x + o.w) * this.zoom - this.px, sy - o.y * this.zoom - this.py) <= 12) return id;
+    }
+    return null;
+  }
+  setCommentCounts(m: Map<string, number>) { this.commentCounts = m; this.invalidate(); }
   private handleAt(sx: number, sy: number): { id: string; handle: Handle } | null {
     if (this.selection.size !== 1 || !this.editable) return null;
     const o = this.get([...this.selection][0]);
@@ -267,6 +277,8 @@ export class Engine {
     if (e.button !== 0) return;
 
     if (this.tool === 'select') {
+      const badge = this.badgeAt(sx, sy);
+      if (badge) { this.selection = new Set([badge]); this.invalidate(); this.onChange(); this.onOpenComments(badge); return; }
       const h = this.handleAt(sx, sy);
       if (h) {
         const o = this.get(h.id)!;
@@ -455,8 +467,17 @@ export class Engine {
       const f = this.byId.get(this.drag.from)!; const p = edgePoint(f, this.connectPreview);
       this.drawConnector(c, [p[0], p[1], this.connectPreview[0], this.connectPreview[1]], true, z);
     }
-    // remote cursors
+    // comment badges (screen space so they stay readable at any zoom)
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    for (const [id, n] of this.commentCounts) {
+      const o = this.byId.get(id); if (!o || !n || o.type === 'connector') continue;
+      const bx = (o.x + o.w) * z + this.px, by = o.y * z + this.py;
+      if (bx < -20 || by < -20 || bx > W + 20 || by > H + 20) continue;
+      c.fillStyle = '#6366f1'; c.beginPath(); c.arc(bx, by, 11, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#fff'; c.font = '600 12px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(n), bx, by + 0.5); c.textAlign = 'left';
+    }
+    // remote cursors
     for (const p of this.peers()) {
       if (p.x == null) continue;
       const x = p.x * z + this.px, y = p.y! * z + this.py;

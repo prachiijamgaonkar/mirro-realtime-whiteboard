@@ -69,7 +69,11 @@ function BoardPage({ id }: { id: string }) {
   const [eng, setEng] = useState<Engine | null>(null);
   const [info, setInfo] = useState<any>(null); const [err, setErr] = useState('');
   const [tool, setTool] = useState<Tool>('select'); const [status, setStatus] = useState('connecting');
-  const [peers, setPeers] = useState<Peer[]>([]); const [zoom, setZoom] = useState(100); const [panel, setPanel] = useState<'' | 'share' | 'history' | 'ai'>('');
+  const [peers, setPeers] = useState<Peer[]>([]); const [zoom, setZoom] = useState(100); const [panel, setPanel] = useState<'' | 'share' | 'history' | 'ai' | 'comments'>('');
+  const [commentObj, setCommentObj] = useState<string | null>(null);
+  const [comments, setComments] = useState<any[]>([]);
+  const [members, setMembers] = useState<any[]>([]);
+  const [me, setMe] = useState<any>(null);
   const [, force] = useState(0);
 
   useEffect(() => {
@@ -78,9 +82,11 @@ function BoardPage({ id }: { id: string }) {
       try {
         const [b, me] = await Promise.all([api(`/api/boards/${id}`), api('/api/me')]);
         if (dead) return;
-        setInfo(b);
+        setInfo(b); setMe(me.user);
+        api(`/api/boards/${id}/members`).then((m) => setMembers([...new Map(m.members.map((x: any) => [x.id, x])).values()]));
         e = new Engine(canvasRef.current!, hostRef.current!, id, getToken()!, { name: me.user.name, color: colorFor(me.user.id) });
         e.editable = b.role === 'owner' || b.role === 'editor';
+        e.onOpenComments = (oid) => { setCommentObj(oid); setPanel('comments'); };
         e.onTool = setTool; e.onStatus = setStatus; e.onPeers = setPeers; e.onViewport = () => setZoom(Math.round(e!.zoom * 100)); e.onChange = () => force((n) => n + 1);
         e.px = 120; e.py = 100;
         (window as any).engine = e; // handy for debugging / tests
@@ -89,6 +95,14 @@ function BoardPage({ id }: { id: string }) {
     })();
     return () => { dead = true; e?.destroy(); };
   }, [id]);
+
+  const loadComments = () => api(`/api/boards/${id}/comments`).then((r) => {
+    setComments(r.comments);
+    const counts = new Map<string, number>();
+    for (const c of r.comments) if (!c.parent_id && !c.resolved) counts.set(c.object_id, (counts.get(c.object_id) ?? 0) + 1 + r.comments.filter((x: any) => x.parent_id === c.id).length);
+    eng?.setCommentCounts(counts);
+  }).catch(() => {});
+  useEffect(() => { if (!eng) return; loadComments(); const t = setInterval(loadComments, 3000); return () => clearInterval(t); }, [eng]);
 
   if (err) return <div className="auth"><div className="err">{err}</div><button className="btn" onClick={() => go('#/')}>Back</button></div>;
   const canEdit = info && (info.role === 'owner' || info.role === 'editor');
@@ -100,6 +114,7 @@ function BoardPage({ id }: { id: string }) {
           <span title={status}><span className="dot" style={{ background: status === 'online' ? '#10b981' : status === 'connecting' ? '#f59e0b' : '#ef4444' }} /> {status}</span></div>
         <div className="pill">
           <div className="row" style={{ marginRight: 6 }}>{peers.slice(0, 6).map((p) => <div key={p.clientId} className="avatar" style={{ background: p.color }} title={p.name}>{p.name[0]?.toUpperCase()}</div>)}</div>
+          <Bell onOpen={(bid, oid) => { if (bid === id && oid) { eng?.setSelection([oid]); setCommentObj(oid); setPanel('comments'); } else if (bid !== id) go(`#/b/${bid}`); }} />
           <button className="btn sm" style={{ background: '#7c3aed' }} onClick={() => setPanel(panel === 'ai' ? '' : 'ai')}>✨ AI</button>
           <button className="btn ghost sm" onClick={() => setPanel(panel === 'history' ? '' : 'history')}>History</button>
           {info?.role === 'owner' && <button className="btn sm" onClick={() => setPanel(panel === 'share' ? '' : 'share')}>Share</button>}
@@ -108,11 +123,13 @@ function BoardPage({ id }: { id: string }) {
       <div className="tools">
         {TOOLS.map(([t, ic, title]) => <button key={t} title={title} className={tool === t ? 'on' : ''} disabled={!canEdit && t !== 'select' && t !== 'hand'} onClick={() => eng?.setTool(t)}>{ic}</button>)}
         <hr style={{ width: '100%', border: 0, borderTop: '1px solid #eee' }} />
+        <button title="Comment on selected object" disabled={!eng || eng.selection.size !== 1 || info?.role === 'viewer'} onClick={() => { const sid = [...eng!.selection][0]; if (sid) { setCommentObj(sid); setPanel('comments'); } }}>💬</button>
         <button title="Undo (Ctrl+Z)" disabled={!canEdit} onClick={() => eng?.undoOp()}>↶</button>
         <button title="Redo (Ctrl+Shift+Z)" disabled={!canEdit} onClick={() => eng?.redoOp()}>↷</button>
       </div>
       <div className="bottom pill"><button className="btn ghost sm" onClick={() => eng?.zoomBy(1 / 1.25)}>−</button><span style={{ minWidth: 44, textAlign: 'center' }}>{zoom}%</span><button className="btn ghost sm" onClick={() => eng?.zoomBy(1.25)}>+</button><button className="btn ghost sm" onClick={() => eng?.fit()}>Fit</button>
         <span className="muted">{eng?.stats.total ?? 0} objects</span></div>
+      {panel === 'comments' && <CommentPanel id={id} objectId={commentObj} eng={eng} comments={comments} members={members} me={me} role={info?.role} reload={loadComments} onPick={setCommentObj} />}
       {panel === 'ai' && eng && <AiPanel id={id} eng={eng} canEdit={!!canEdit} />}
       {panel === 'share' && <SharePanel id={id} />}
       {panel === 'history' && <HistoryPanel id={id} canEdit={!!canEdit} />}
@@ -181,6 +198,84 @@ function AiPanel({ id, eng, canEdit }: { id: string; eng: Engine; canEdit: boole
         </div>
       ))}
       {!batches.length && <p className="muted">None yet. Ctrl+Z also undoes your last AI edit.</p>}
+    </div>
+  );
+}
+
+function Bell({ onOpen }: { onOpen: (boardId: string, objectId?: string) => void }) {
+  const [list, setList] = useState<any[]>([]); const [unread, setUnread] = useState(0); const [open, setOpen] = useState(false);
+  const load = () => api('/api/notifications').then((r) => { setList(r.notifications); setUnread(r.unread); }).catch(() => {});
+  useEffect(() => { load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, []);
+  const click = async (n: any) => { await api('/api/notifications/read', { body: { ids: [n.id] } }); load(); setOpen(false); onOpen(n.board_id, n.payload?.object_id); };
+  const readAll = async () => { await api('/api/notifications/read', { body: {} }); load(); };
+  return (
+    <div style={{ position: 'relative' }}>
+      <button className="btn ghost sm" onClick={() => setOpen(!open)} title="Notifications">🔔{unread > 0 && <b style={{ color: '#dc2626', marginLeft: 3 }}>{unread}</b>}</button>
+      {open && <div className="panel" style={{ top: 36, right: 0, width: 320 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}><h3>Notifications</h3>{unread > 0 && <button className="btn ghost sm" onClick={readAll}>Mark all read</button>}</div>
+        {list.map((n) => (
+          <div key={n.id} className="item" style={{ cursor: 'pointer', background: n.read ? 'transparent' : '#f3f0ff' }} onClick={() => click(n)}>
+            <span><b>{n.payload?.by}</b> {n.kind === 'mention' ? 'mentioned you' : 'replied in a thread you are in'}<div className="muted">{n.payload?.snippet}</div><div className="muted">{n.board_name}</div></span>
+          </div>))}
+        {!list.length && <p className="muted">Nothing yet. You'll see @mentions and thread replies here.</p>}
+      </div>}
+    </div>
+  );
+}
+
+function CommentPanel({ id, objectId, eng, comments, members, me, role, reload, onPick }: any) {
+  const [text, setText] = useState(''); const [replyTo, setReplyTo] = useState<string | null>(null); const [err, setErr] = useState('');
+  const [picked, setPicked] = useState<Map<string, string>>(new Map()); // name -> user id
+  const canComment = role && role !== 'viewer';
+  const obj = objectId ? eng?.get(objectId) : null;
+  const threadObjects = [...new Set(comments.map((c: any) => c.object_id))] as string[];
+  const mine = comments.filter((c: any) => c.object_id === objectId);
+  const roots = mine.filter((c: any) => !c.parent_id);
+  const query = text.match(/@([\w.-]*)$/)?.[1];
+  const suggestions = query === undefined ? [] : members.filter((m: any) => m.id !== me?.id && m.name.toLowerCase().replace(/\s+/g, '').startsWith(query.toLowerCase())).slice(0, 5);
+  const pick = (m: any) => { setText(text.replace(/@([\w.-]*)$/, '@' + m.name.replace(/\s+/g, '') + ' ')); setPicked(new Map(picked).set(m.name.replace(/\s+/g, ''), m.id)); };
+  const send = async () => {
+    setErr('');
+    try {
+      const mentions = [...picked].filter(([n]) => text.includes('@' + n)).map(([, uid]) => uid);
+      await api(`/api/boards/${id}/comments`, { body: { object_id: objectId, body: text, parent_id: replyTo, mentions } });
+      setText(''); setReplyTo(null); setPicked(new Map()); reload();
+    } catch (e: any) { setErr(e.message); }
+  };
+  const resolve = async (c: any) => { await api(`/api/comments/${c.id}/resolve`, { body: { resolved: !c.resolved } }); reload(); };
+  const del = async (c: any) => { await api(`/api/comments/${c.id}`, { method: 'DELETE' }); reload(); };
+  const render = (t: string) => t.split(/(@\w[\w.-]*)/g).map((p, i) => (p.startsWith('@') ? <b key={i} style={{ color: '#4f46e5' }}>{p}</b> : p));
+  const row = (c: any, reply = false) => (
+    <div key={c.id} style={{ margin: reply ? '6px 0 0 14px' : '10px 0', opacity: c.resolved ? 0.55 : 1, borderLeft: reply ? '2px solid #e5e7eb' : 'none', paddingLeft: reply ? 8 : 0 }}>
+      <div className="muted"><b style={{ color: '#111' }}>{c.author_name}</b> · {new Date(c.created_at).toLocaleString()}{c.resolved ? ' · resolved' : ''}</div>
+      <div style={{ fontSize: 14, whiteSpace: 'pre-wrap' }}>{render(c.body)}</div>
+      <div className="row" style={{ gap: 4 }}>
+        {canComment && !reply && <button className="btn ghost sm" onClick={() => setReplyTo(c.id)}>Reply</button>}
+        {!reply && canComment && (c.author_id === me?.id || role === 'owner' || role === 'editor') && <button className="btn ghost sm" onClick={() => resolve(c)}>{c.resolved ? 'Reopen' : 'Resolve'}</button>}
+        {(c.author_id === me?.id || role === 'owner') && <button className="btn ghost sm" onClick={() => del(c)}>Delete</button>}
+      </div>
+    </div>
+  );
+  return (
+    <div className="panel" style={{ width: 340 }}>
+      <h3>💬 Comments</h3>
+      {!objectId && <p className="muted">Select an object and press 💬, or click a comment badge on the canvas.</p>}
+      {objectId && <div className="muted">On: <b>{obj ? (obj.text || obj.type).slice(0, 40) : 'deleted object'}</b></div>}
+      {roots.map((r: any) => <div key={r.id}>{row(r)}{mine.filter((c: any) => c.parent_id === r.id).map((c: any) => row(c, true))}</div>)}
+      {objectId && !roots.length && <p className="muted">No comments yet.</p>}
+      {objectId && canComment && <div style={{ marginTop: 8, position: 'relative' }}>
+        {replyTo && <div className="muted">Replying in thread · <a href="#" onClick={(e) => { e.preventDefault(); setReplyTo(null); }}>cancel</a></div>}
+        {suggestions.length > 0 && <div style={{ position: 'absolute', bottom: '100%', left: 0, right: 0, background: '#fff', border: '1px solid #ddd', borderRadius: 8, zIndex: 2 }}>
+          {suggestions.map((m: any) => <div key={m.id} className="item" style={{ cursor: 'pointer', padding: '6px 10px' }} onMouseDown={(e) => { e.preventDefault(); pick(m); }}>@{m.name} <span className="muted">{m.role}</span></div>)}</div>}
+        <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a comment… use @ to mention" rows={3}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim()) send(); e.stopPropagation(); }} style={{ width: '100%', font: 'inherit', padding: 8, borderRadius: 8, border: '1px solid #d1d5db' }} />
+        <button className="btn sm" disabled={!text.trim()} onClick={send}>Comment</button>
+        {err && <div className="err">{err}</div>}
+      </div>}
+      {objectId && !canComment && <p className="muted">Viewers can read but not comment.</p>}
+      {threadObjects.length > 0 && <><h3 style={{ marginTop: 14 }}>All threads</h3>
+        {threadObjects.map((oid) => { const o = eng?.get(oid); const n = comments.filter((c: any) => c.object_id === oid).length;
+          return <div key={oid} className="item" style={{ cursor: 'pointer' }} onClick={() => { onPick(oid); eng?.setSelection([oid]); }}><span>{o ? (o.text || o.type).slice(0, 30) : 'deleted object'}</span><span className="badge">{n}</span></div>; })}</>}
     </div>
   );
 }

@@ -13,6 +13,6 @@
     "dev:worker": "npm -w services/worker run dev",
     "dev:web": "npm -w apps/web run dev",
     "migrate": "npm -w packages/shared run migrate",
-    "test": "npm -w services/sync run test && npm -w services/worker run test"
+    "test": "npm -w services/sync run test && npm -w services/worker run test && npm -w services/api run test"
   }
 }

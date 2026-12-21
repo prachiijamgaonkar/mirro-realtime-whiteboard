@@ -185,6 +185,87 @@ app.post('/api/ai/jobs/:jobId/claim', needAuth, async (req: any, reply) => {
   return { ops: rows[0].result.ops };
 });
 
+
+// ---------------------------------------------------------------- comments, mentions, notifications
+const snippet = (t: string) => (t.length > 80 ? t.slice(0, 80) + '…' : t);
+
+app.get('/api/boards/:id/comments', needAuth, async (req: any, reply) => {
+  if (!(await boardRole(req.uid, req.params.id))) return reply.code(403).send({ error: 'forbidden' });
+  const { rows } = await pool.query(
+    `SELECT c.id, c.object_id, c.parent_id, c.body, c.resolved, c.created_at, c.author_id, u.name AS author_name
+       FROM comments c JOIN users u ON u.id=c.author_id WHERE c.board_id=$1 ORDER BY c.created_at`,
+    [req.params.id],
+  );
+  return { comments: rows };
+});
+
+app.post('/api/boards/:id/comments', needAuth, async (req: any, reply) => {
+  const role = await boardRole(req.uid, req.params.id);
+  if (!atLeast(role, 'commenter')) return reply.code(403).send({ error: 'commenter role required' });
+  const body = String(req.body?.body ?? '').trim();
+  const objectId = String(req.body?.object_id ?? '');
+  if (!body || body.length > 2000 || !objectId) return reply.code(400).send({ error: 'body (1-2000 chars) and object_id required' });
+  let parent: string | null = null;
+  if (req.body?.parent_id) {
+    const p = await pool.query('SELECT id, object_id FROM comments WHERE id=$1 AND board_id=$2', [req.body.parent_id, req.params.id]);
+    if (!p.rows[0] || p.rows[0].object_id !== objectId) return reply.code(400).send({ error: 'bad parent' });
+    parent = p.rows[0].id;
+  }
+  const { rows } = await pool.query(
+    'INSERT INTO comments(board_id,object_id,parent_id,author_id,body) VALUES ($1,$2,$3,$4,$5) RETURNING id, created_at',
+    [req.params.id, objectId, parent, req.uid, body],
+  );
+  const me = (await pool.query('SELECT name FROM users WHERE id=$1', [req.uid])).rows[0];
+
+  // mentions: only people who can actually see this board may be notified
+  const wanted: string[] = Array.isArray(req.body?.mentions) ? req.body.mentions.filter((x: unknown) => typeof x === 'string') : [];
+  const mentioned = new Set<string>();
+  for (const uid of wanted) if (uid !== req.uid && (await boardRole(uid, req.params.id))) mentioned.add(uid);
+  // everyone already in this thread gets a "reply" notification (unless they were mentioned)
+  const thread = await pool.query(
+    'SELECT DISTINCT author_id FROM comments WHERE board_id=$1 AND object_id=$2 AND author_id<>$3',
+    [req.params.id, objectId, req.uid],
+  );
+  const payload = JSON.stringify({ comment_id: rows[0].id, object_id: objectId, by: me.name, snippet: snippet(body) });
+  for (const uid of mentioned) await pool.query(`INSERT INTO notifications(user_id,board_id,kind,payload) VALUES ($1,$2,'mention',$3)`, [uid, req.params.id, payload]);
+  for (const r of thread.rows) if (!mentioned.has(r.author_id)) await pool.query(`INSERT INTO notifications(user_id,board_id,kind,payload) VALUES ($1,$2,'reply',$3)`, [r.author_id, req.params.id, payload]);
+  return reply.code(201).send({ id: rows[0].id, created_at: rows[0].created_at });
+});
+
+app.post('/api/comments/:cid/resolve', needAuth, async (req: any, reply) => {
+  const c = (await pool.query('SELECT * FROM comments WHERE id=$1', [req.params.cid])).rows[0];
+  if (!c) return reply.code(404).send({ error: 'not found' });
+  const role = await boardRole(req.uid, c.board_id);
+  if (!atLeast(role, 'commenter') || (c.author_id !== req.uid && !canEdit(role))) return reply.code(403).send({ error: 'only the author or an editor can resolve' });
+  const resolved = req.body?.resolved !== false;
+  await pool.query('UPDATE comments SET resolved=$2 WHERE id=$1', [c.id, resolved]);
+  return { ok: true, resolved };
+});
+
+app.delete('/api/comments/:cid', needAuth, async (req: any, reply) => {
+  const c = (await pool.query('SELECT * FROM comments WHERE id=$1', [req.params.cid])).rows[0];
+  if (!c) return reply.code(404).send({ error: 'not found' });
+  const role = await boardRole(req.uid, c.board_id);
+  if (c.author_id !== req.uid && role !== 'owner') return reply.code(403).send({ error: 'only the author or the owner can delete' });
+  await pool.query('DELETE FROM comments WHERE id=$1', [c.id]);
+  return { ok: true };
+});
+
+app.get('/api/notifications', needAuth, async (req: Req) => {
+  const { rows } = await pool.query(
+    `SELECT n.id, n.board_id, n.kind, n.payload, n.read, n.created_at, b.name AS board_name
+       FROM notifications n LEFT JOIN boards b ON b.id=n.board_id WHERE n.user_id=$1 ORDER BY n.created_at DESC LIMIT 30`,
+    [req.uid],
+  );
+  return { notifications: rows, unread: rows.filter((r) => !r.read).length };
+});
+
+app.post('/api/notifications/read', needAuth, async (req: any) => {
+  const ids: string[] | undefined = Array.isArray(req.body?.ids) ? req.body.ids : undefined;
+  await pool.query(`UPDATE notifications SET read=true WHERE user_id=$1 ${ids ? 'AND id = ANY($2::uuid[])' : ''}`, ids ? [req.uid, ids] : [req.uid]);
+  return { ok: true };
+});
+
 // ---------------------------------------------------------------- eval hook
 if (config.enableEval) {
   app.post('/api/eval/session', async () => {
