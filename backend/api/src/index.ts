@@ -152,8 +152,9 @@ const AI_KINDS = ['cluster', 'diagram', 'summary', 'critique'];
 
 app.post('/api/boards/:id/ai', needAuth, async (req: any, reply) => {
   const role = await boardRole(req.uid, req.params.id);
-  if (!canEdit(role)) return reply.code(403).send({ error: 'editor role required for AI edits' });
   const { kind, ids, prompt, anchor } = req.body ?? {};
+  // critique only leaves comments (no canvas edit), so commenters may request it; the rest edit the canvas
+  if (!atLeast(role, kind === 'critique' ? 'commenter' : 'editor')) return reply.code(403).send({ error: kind === 'critique' ? 'commenter role required' : 'editor role required for AI edits' });
   if (!AI_KINDS.includes(kind)) return reply.code(400).send({ error: 'unknown kind' });
   if (kind === 'cluster' && (!Array.isArray(ids) || ids.length < 2)) return reply.code(400).send({ error: 'select at least 2 sticky notes' });
   if (kind === 'diagram' && !String(prompt ?? '').trim()) return reply.code(400).send({ error: 'describe the diagram' });

@@ -181,6 +181,18 @@ export class Engine {
     return cv;
   }
 
+  /** Add a sticky in the first free slot of a grid starting at the viewport (used by voice input). */
+  addNote(text: string): string {
+    const a = this.viewAnchor(); const W = 180, H = 180, G = 20; const objs = this.all().filter((o) => o.type !== 'connector');
+    const free = (x: number, y: number) => !objs.some((o) => o.x < x + W && o.x + o.w > x && o.y < y + H && o.y + o.h > y);
+    let k = 0, x = a.x, y = a.y;
+    for (; k < 400; k++) { x = a.x + (k % 4) * (W + G); y = a.y + Math.floor(k / 4) * (H + G); if (free(x, y)) break; }
+    this.undo.stopCapturing();
+    const id = this.create('sticky', x, y, W, H, { text });
+    this.undo.stopCapturing();
+    return id;
+  }
+
   // ------------------------------------------------------------ AI edits
   /** Apply an AI result as ONE local transaction: a single undo step for this user, synced to all. */
   applyAi(jobId: string, ops: AiOps, by: { id: string; name: string }) {

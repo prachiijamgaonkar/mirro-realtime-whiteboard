@@ -4,6 +4,7 @@ import { api, getToken, setToken, colorFor } from './api';
 import { Engine, type Tool, type Peer } from './engine';
 import { exportPNG, exportSVG, exportPDF } from './export';
 import { TEMPLATES, applyTemplate } from './templates';
+import { startVoice, voiceSupported, type VoiceState } from './voice';
 import './styles.css';
 
 const useHash = () => useSyncExternalStore((cb) => { addEventListener('hashchange', cb); return () => removeEventListener('hashchange', cb); }, () => location.hash || '#/');
@@ -76,6 +77,13 @@ function BoardPage({ id }: { id: string }) {
   const [comments, setComments] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [me, setMe] = useState<any>(null);
+  const [voice, setVoice] = useState<{ state: VoiceState; msg?: string }>({ state: 'idle' });
+  const stopVoice = useRef<null | (() => void)>(null);
+  const toggleVoice = () => {
+    if (stopVoice.current) { stopVoice.current(); stopVoice.current = null; return; }
+    stopVoice.current = startVoice((t) => eng?.addNote(t), (state, msg) => { setVoice({ state, msg }); if (state !== 'listening') stopVoice.current = null; });
+  };
+  useEffect(() => () => stopVoice.current?.(), []);
   const [, force] = useState(0);
 
   useEffect(() => {
@@ -126,12 +134,15 @@ function BoardPage({ id }: { id: string }) {
       <div className="tools">
         {TOOLS.map(([t, ic, title]) => <button key={t} title={title} className={tool === t ? 'on' : ''} disabled={!canEdit && t !== 'select' && t !== 'hand'} onClick={() => eng?.setTool(t)}>{ic}</button>)}
         <hr style={{ width: '100%', border: 0, borderTop: '1px solid #eee' }} />
+        <button title={voice.state === 'listening' ? 'Stop voice notes' : 'Voice to sticky notes: each phrase becomes a note'} className={voice.state === 'listening' ? 'on' : ''} disabled={!canEdit} onClick={toggleVoice}>🎤</button>
         <button title="Comment on selected object" disabled={!eng || eng.selection.size !== 1 || info?.role === 'viewer'} onClick={() => { const sid = [...eng!.selection][0]; if (sid) { setCommentObj(sid); setPanel('comments'); } }}>💬</button>
         <button title="Undo (Ctrl+Z)" disabled={!canEdit} onClick={() => eng?.undoOp()}>↶</button>
         <button title="Redo (Ctrl+Shift+Z)" disabled={!canEdit} onClick={() => eng?.redoOp()}>↷</button>
       </div>
       <div className="bottom pill"><button className="btn ghost sm" onClick={() => eng?.zoomBy(1 / 1.25)}>−</button><span style={{ minWidth: 44, textAlign: 'center' }}>{zoom}%</span><button className="btn ghost sm" onClick={() => eng?.zoomBy(1.25)}>+</button><button className="btn ghost sm" onClick={() => eng?.fit()}>Fit</button>
         <span className="muted">{eng?.stats.total ?? 0} objects</span></div>
+      {voice.state === 'listening' && <div className="pill" style={{ position: 'absolute', bottom: 70, left: 10, zIndex: 12, background: '#fef2f2' }}><span className="dot" style={{ background: '#ef4444' }} /> Listening… each phrase becomes a sticky note</div>}
+      {voice.state === 'error' && <div className="pill err" style={{ position: 'absolute', bottom: 70, left: 10, zIndex: 12 }}>{voice.msg} <button className="btn ghost sm" onClick={() => setVoice({ state: 'idle' })}>✕</button></div>}
       {panel === 'comments' && <CommentPanel id={id} objectId={commentObj} eng={eng} comments={comments} members={members} me={me} role={info?.role} reload={loadComments} onPick={setCommentObj} />}
       {panel === 'export' && eng && (
         <div className="panel" style={{ width: 300 }}>
@@ -143,20 +154,20 @@ function BoardPage({ id }: { id: string }) {
           {!canEdit && <p className="muted">Editors can insert templates.</p>}
         </div>
       )}
-      {panel === 'ai' && eng && <AiPanel id={id} eng={eng} canEdit={!!canEdit} />}
+      {panel === 'ai' && eng && <AiPanel id={id} eng={eng} canEdit={!!canEdit} canComment={!!info && info.role !== 'viewer'} onCommentsChanged={loadComments} />}
       {panel === 'share' && <SharePanel id={id} />}
       {panel === 'history' && <HistoryPanel id={id} canEdit={!!canEdit} />}
     </div>
   );
 }
 
-function AiPanel({ id, eng, canEdit }: { id: string; eng: Engine; canEdit: boolean }) {
+function AiPanel({ id, eng, canEdit, canComment, onCommentsChanged }: { id: string; eng: Engine; canEdit: boolean; canComment: boolean; onCommentsChanged: () => void }) {
   const [prompt, setPrompt] = useState('');
   const [job, setJob] = useState<{ kind: string; progress: number; message: string; status: string } | null>(null);
   const [err, setErr] = useState('');
   const nSel = eng.selectedStickyIds().length;
 
-  const run = async (kind: 'cluster' | 'diagram' | 'summary') => {
+  const run = async (kind: 'cluster' | 'diagram' | 'summary' | 'critique') => {
     setErr('');
     try {
       const { job_id } = await api(`/api/boards/${id}/ai`, { body: { kind, ids: eng.selectedStickyIds(), prompt, anchor: eng.viewAnchor() } });
@@ -176,6 +187,7 @@ function AiPanel({ id, eng, canEdit }: { id: string; eng: Engine; canEdit: boole
           break;
         }
       }
+      if (kind === 'critique') onCommentsChanged();
       setTimeout(() => setJob(null), 1500);
     } catch (e: any) { setErr(e.message); setJob(null); }
   };
@@ -198,6 +210,10 @@ function AiPanel({ id, eng, canEdit }: { id: string; eng: Engine; canEdit: boole
       <div className="item" style={{ display: 'block' }}>
         <b>Summarise board</b><div className="muted">Summary and action items as notes on the canvas</div>
         <button className="btn sm" style={{ marginTop: 6 }} disabled={!canEdit || busy} onClick={() => run('summary')}>Summarise</button>
+      </div>
+      <div className="item" style={{ display: 'block' }}>
+        <b>Critique my system design</b><div className="muted">Leaves review comments on the components (works on a diagram)</div>
+        <button className="btn sm" style={{ marginTop: 6 }} disabled={!canComment || busy} onClick={() => run('critique')}>Review design</button>
       </div>
       {job && <div style={{ marginTop: 10 }}>
         <div style={{ height: 8, background: '#eee', borderRadius: 4, overflow: 'hidden' }}><div style={{ height: '100%', width: `${job.progress}%`, background: '#7c3aed', transition: 'width .3s' }} /></div>
@@ -228,7 +244,7 @@ function Bell({ onOpen }: { onOpen: (boardId: string, objectId?: string) => void
         <div className="row" style={{ justifyContent: 'space-between' }}><h3>Notifications</h3>{unread > 0 && <button className="btn ghost sm" onClick={readAll}>Mark all read</button>}</div>
         {list.map((n) => (
           <div key={n.id} className="item" style={{ cursor: 'pointer', background: n.read ? 'transparent' : '#f3f0ff' }} onClick={() => click(n)}>
-            <span><b>{n.payload?.by}</b> {n.kind === 'mention' ? 'mentioned you' : 'replied in a thread you are in'}<div className="muted">{n.payload?.snippet}</div><div className="muted">{n.board_name}</div></span>
+            <span><b>{n.payload?.by}</b> {n.kind === 'mention' ? 'mentioned you' : n.kind === 'critique' ? 'finished a design review' : 'replied in a thread you are in'}<div className="muted">{n.payload?.snippet}</div><div className="muted">{n.board_name}</div></span>
           </div>))}
         {!list.length && <p className="muted">Nothing yet. You'll see @mentions and thread replies here.</p>}
       </div>}

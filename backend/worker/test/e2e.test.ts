@@ -47,4 +47,23 @@ test('requester never claims: server fallback applies it, as a normal edit every
   assert.ok(objs.filter((o) => o.type === 'sticky').every((o) => frames.some((f) => f.id === o.parent)), 'every note moved into a frame');
   assert.equal((await fetch(`${API}/api/ai/jobs/${job_id}/claim`, { method: 'POST', headers: H(s.editor_token), body: '{}' })).status, 409, 'client cannot double-apply');
 });
+test('critique: commenters can request it; it leaves AI comments on real components and notifies the requester', async () => {
+  const s = await session();
+  const mk = async (text: string, x: number) => ((await (await fetch(`${SYNC}/api/boards/${s.board_id}/objects`, { method: 'POST', headers: H(s.owner_token), body: JSON.stringify({ type: 'rect', text, x, y: 0, w: 160, h: 80 }) })).json()) as any).id as string;
+  const [lb, api, db] = [await mk('Load Balancer', 0), await mk('Shortener API', 300), await mk('Postgres', 600)];
+  for (const [from, to] of [[lb, api], [api, db]]) await fetch(`${SYNC}/api/boards/${s.board_id}/objects`, { method: 'POST', headers: H(s.owner_token), body: JSON.stringify({ type: 'connector', from, to }) });
+  assert.equal((await start(s, s.viewer_token, { kind: 'critique' })).status, 403, 'viewers cannot request it');
+  const { job_id } = (await (await start(s, s.commenter_token, { kind: 'critique' })).json()) as any;
+  const done = await until(s, s.commenter_token, job_id, ['applied']);
+  assert.match(done.message, /review comments/);
+  const comments = ((await (await fetch(`${API}/api/boards/${s.board_id}/comments`, { headers: H(s.viewer_token) })).json()) as any).comments as any[];
+  assert.ok(comments.length >= 2, 'comments were left');
+  assert.ok(comments.every((c) => c.author_name === 'Mirro AI' && [lb, api, db].includes(c.object_id) && c.body.startsWith('🤖')), 'attached to real components, authored by the AI user');
+  const n = (await (await fetch(`${API}/api/notifications`, { headers: H(s.commenter_token) })).json()) as any;
+  assert.equal(n.notifications[0].kind, 'critique');
+  const empty = await session(); // nothing to review -> a clear failure, not a hang
+  const j2 = (await (await start(empty, empty.editor_token, { kind: 'critique' })).json()) as any;
+  assert.equal((await until(empty, empty.editor_token, j2.job_id, ['failed'])).status, 'failed');
+});
+
 after(() => setTimeout(() => process.exit(0), 100));

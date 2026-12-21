@@ -1,5 +1,5 @@
 import type { Diagram, Theme } from './layout.ts';
-import { mockCluster, mockDiagram, mockSummary } from './mock.ts';
+import { mockCluster, mockDiagram, mockSummary, mockCritique } from './mock.ts';
 
 const KEY = () => process.env.ANTHROPIC_API_KEY;
 const MODEL = () => process.env.AI_MODEL ?? 'claude-sonnet-5-5';
@@ -46,4 +46,15 @@ export async function summarizeBoard(items: { type: string; text: string }[]): P
     `Board contents (JSON; frames are group titles):\n${JSON.stringify(items)}`,
     { name: 'summarize_board', description: 'Return a summary and action items.', input_schema: { type: 'object', properties: { summary: { type: 'string' }, actions: { type: 'array', items: { type: 'string' } } }, required: ['summary', 'actions'] } },
   );
+}
+
+export interface Finding { object_id: string; severity: 'high' | 'medium' | 'low'; comment: string }
+export async function critiqueDesign(nodes: { id: string; text: string; type: string }[], edges: { from: string; to: string }[]): Promise<Finding[]> {
+  if (usingMock()) return mockCritique(nodes, edges);
+  const out = await callTool<{ findings: Finding[] }>(
+    'You are a staff engineer reviewing a system design drawn on a whiteboard. Give 3-8 specific, actionable findings about scalability, reliability (single points of failure), security, data consistency, observability and cost. Each finding must be attached to the id of the ONE object it is about, and be at most 2 sentences. Do not praise; do not repeat the diagram back.',
+    `Components (JSON): ${JSON.stringify(nodes)}\nConnections (from -> to): ${JSON.stringify(edges)}`,
+    { name: 'critique_design', description: 'Return review findings, each attached to an object id.', input_schema: { type: 'object', properties: { findings: { type: 'array', items: { type: 'object', properties: { object_id: { type: 'string' }, severity: { type: 'string', enum: ['high', 'medium', 'low'] }, comment: { type: 'string' } }, required: ['object_id', 'severity', 'comment'] } } }, required: ['findings'] } },
+  );
+  return out.findings;
 }

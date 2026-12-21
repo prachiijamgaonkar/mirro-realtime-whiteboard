@@ -37,3 +37,19 @@ export function mockSummary(items: { type: string; text: string }[]): { summary:
     actions: actions.length ? actions : texts.slice(0, 3).map((t) => `Follow up on: ${t.slice(0, 60)}`),
   };
 }
+
+export function mockCritique(nodes: { id: string; text: string; type: string }[], edges: { from: string; to: string }[]) {
+  const has = (re: RegExp) => nodes.some((n) => re.test(n.text));
+  const find = (re: RegExp) => nodes.find((n) => re.test(n.text));
+  const out: { object_id: string; severity: 'high' | 'medium' | 'low'; comment: string }[] = [];
+  const db = find(/postgres|mysql|database|db\b|mongo/i), api = find(/api|service|server|backend/i), lb = find(/load balancer|nginx|gateway/i);
+  if (db && !has(/replica|standby|backup/i)) out.push({ object_id: db.id, severity: 'high', comment: 'Single point of failure: add a replica or standby and automated backups.' });
+  if (api && !has(/cache|redis|memcache/i)) out.push({ object_id: api.id, severity: 'medium', comment: 'No cache in the read path; hot reads will hit the database directly.' });
+  if (api && !has(/auth|oauth|jwt|identity/i)) out.push({ object_id: api.id, severity: 'medium', comment: 'Authentication and authorization are not shown; where are they enforced?' });
+  if (!has(/monitor|metrics|logging|observab|prometheus|grafana/i) && nodes[0]) out.push({ object_id: (api ?? nodes[0]).id, severity: 'low', comment: 'No monitoring or alerting component; add metrics, logs and tracing.' });
+  if (!lb && api) out.push({ object_id: api.id, severity: 'medium', comment: 'No load balancer in front of the service; it cannot scale horizontally or fail over.' });
+  const fanIn = new Map<string, number>(); for (const e of edges) fanIn.set(e.to, (fanIn.get(e.to) ?? 0) + 1);
+  const hot = [...fanIn].sort((a, b) => b[1] - a[1])[0];
+  if (hot && hot[1] >= 3) out.push({ object_id: hot[0], severity: 'medium', comment: `${hot[1]} components depend on this directly; consider isolating or partitioning it.` });
+  return out.length ? out : nodes.slice(0, 1).map((n) => ({ object_id: n.id, severity: 'low' as const, comment: 'Add more detail (failure modes, data volumes, latency targets) so this design can be reviewed.' }));
+}
