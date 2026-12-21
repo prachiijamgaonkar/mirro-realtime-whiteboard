@@ -73,7 +73,7 @@ npm test      # needs the api, sync and worker running (npm run dev:all, or the 
 
 | Suite | What it proves |
 |---|---|
-| `backend/sync` | 6 concurrent editors lose no edits; different fields of one object both survive; roles enforced on REST and WebSocket; offline edits merge; version save/restore; snapshot compaction and exact restore |
+| `backend/sync` | stress: 12 editors + REST writers + clients dropping offline, nothing lost and all converge (also across 2 sync instances); 6 concurrent editors lose no edits; different fields of one object both survive; roles enforced on REST and WebSocket; offline edits merge; version save/restore; snapshot compaction and exact restore |
 | `backend/worker` | AI edit applies once, undo restores the exact prior state for any user, requester's `Y.UndoManager` undoes it in one step and syncs to a peer, server fallback applies it if the requester left, role checks, critique comments |
 | `backend/api` | comment permissions, mention and reply notifications, resolve/delete rules |
 
