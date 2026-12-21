@@ -3,16 +3,18 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*",
-    "services/*",
-    "apps/*"
+    "shared",
+    "backend/*",
+    "frontend"
   ],
   "scripts": {
-    "dev:api": "npm -w services/api run dev",
-    "dev:sync": "npm -w services/sync run dev",
-    "dev:worker": "npm -w services/worker run dev",
-    "dev:web": "npm -w apps/web run dev",
-    "migrate": "npm -w packages/shared run migrate",
-    "test": "npm -w services/sync run test && npm -w services/worker run test && npm -w services/api run test"
+    "dev:api": "npm -w backend/api run dev",
+    "dev:sync": "npm -w backend/sync run dev",
+    "dev:worker": "npm -w backend/worker run dev",
+    "dev:web": "npm -w frontend run dev",
+    "dev:all": "npx --yes concurrently -n api,sync,worker,web -c blue,green,magenta,yellow \"npm run dev:api\" \"npm run dev:sync\" \"npm run dev:worker\" \"npm run dev:web\"",
+    "migrate": "npm -w shared run migrate",
+    "build": "npm -w frontend run build",
+    "test": "npm -w backend/sync run test && npm -w backend/worker run test && npm -w backend/api run test"
   }
 }
