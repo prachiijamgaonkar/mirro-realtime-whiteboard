@@ -93,3 +93,6 @@ CREATE TABLE IF NOT EXISTS ai_jobs (
   result jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS ready_at timestamptz;
+ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS applied_by text;

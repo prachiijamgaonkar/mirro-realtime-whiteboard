@@ -2,7 +2,9 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
-import { config, pool, signToken, verifyToken, bearer, boardRole, atLeast, type Role } from '@mirro/shared';
+import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
+import { config, pool, signToken, verifyToken, bearer, boardRole, atLeast, canEdit, type Role } from '@mirro/shared';
 
 const app = Fastify({ logger: false });
 // accept empty JSON bodies (e.g. POST with content-type json and no payload)
@@ -141,6 +143,46 @@ app.post('/api/share/:token/join', needAuth, async (req: any, reply) => {
     );
   }
   return { board_id: rows[0].id };
+});
+
+
+// ---------------------------------------------------------------- AI facilitator jobs
+const aiQueue = new Queue('ai', { connection: new Redis(config.redisUrl, { maxRetriesPerRequest: null }) });
+const AI_KINDS = ['cluster', 'diagram', 'summary', 'critique'];
+
+app.post('/api/boards/:id/ai', needAuth, async (req: any, reply) => {
+  const role = await boardRole(req.uid, req.params.id);
+  if (!canEdit(role)) return reply.code(403).send({ error: 'editor role required for AI edits' });
+  const { kind, ids, prompt, anchor } = req.body ?? {};
+  if (!AI_KINDS.includes(kind)) return reply.code(400).send({ error: 'unknown kind' });
+  if (kind === 'cluster' && (!Array.isArray(ids) || ids.length < 2)) return reply.code(400).send({ error: 'select at least 2 sticky notes' });
+  if (kind === 'diagram' && !String(prompt ?? '').trim()) return reply.code(400).send({ error: 'describe the diagram' });
+  const { rows } = await pool.query('INSERT INTO ai_jobs(board_id,user_id,kind,input) VALUES ($1,$2,$3,$4) RETURNING id', [
+    req.params.id, req.uid, kind, JSON.stringify({ ids, prompt, anchor }),
+  ]);
+  await aiQueue.add('run', { jobId: rows[0].id }, { attempts: 2, backoff: { type: 'fixed', delay: 1500 }, removeOnComplete: 100, removeOnFail: 100 });
+  return reply.code(202).send({ job_id: rows[0].id });
+});
+
+async function ownJob(req: any, reply: any) {
+  const { rows } = await pool.query('SELECT * FROM ai_jobs WHERE id=$1', [req.params.jobId]);
+  const job = rows[0];
+  if (!job || !(await boardRole(req.uid, job.board_id))) { reply.code(404).send({ error: 'not found' }); return null; }
+  return job;
+}
+
+app.get('/api/ai/jobs/:jobId', needAuth, async (req: any, reply) => {
+  const job = await ownJob(req, reply); if (!job) return;
+  return { id: job.id, kind: job.kind, status: job.status, progress: job.progress, message: job.message, error: job.status === 'failed' ? job.message : undefined };
+});
+
+/** Atomic claim: exactly one of {requesting browser, server fallback} gets to apply the result. */
+app.post('/api/ai/jobs/:jobId/claim', needAuth, async (req: any, reply) => {
+  const job = await ownJob(req, reply); if (!job) return;
+  if (job.user_id !== req.uid) return reply.code(403).send({ error: 'only the requester can claim' });
+  const { rows } = await pool.query(`UPDATE ai_jobs SET status='applied', applied_by='client' WHERE id=$1 AND status='ready' RETURNING result`, [job.id]);
+  if (!rows[0]) return reply.code(409).send({ error: 'already applied or not ready' });
+  return { ops: rows[0].result.ops };
 });
 
 // ---------------------------------------------------------------- eval hook

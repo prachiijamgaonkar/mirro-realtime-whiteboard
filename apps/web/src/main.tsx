@@ -69,7 +69,7 @@ function BoardPage({ id }: { id: string }) {
   const [eng, setEng] = useState<Engine | null>(null);
   const [info, setInfo] = useState<any>(null); const [err, setErr] = useState('');
   const [tool, setTool] = useState<Tool>('select'); const [status, setStatus] = useState('connecting');
-  const [peers, setPeers] = useState<Peer[]>([]); const [zoom, setZoom] = useState(100); const [panel, setPanel] = useState<'' | 'share' | 'history'>('');
+  const [peers, setPeers] = useState<Peer[]>([]); const [zoom, setZoom] = useState(100); const [panel, setPanel] = useState<'' | 'share' | 'history' | 'ai'>('');
   const [, force] = useState(0);
 
   useEffect(() => {
@@ -100,6 +100,7 @@ function BoardPage({ id }: { id: string }) {
           <span title={status}><span className="dot" style={{ background: status === 'online' ? '#10b981' : status === 'connecting' ? '#f59e0b' : '#ef4444' }} /> {status}</span></div>
         <div className="pill">
           <div className="row" style={{ marginRight: 6 }}>{peers.slice(0, 6).map((p) => <div key={p.clientId} className="avatar" style={{ background: p.color }} title={p.name}>{p.name[0]?.toUpperCase()}</div>)}</div>
+          <button className="btn sm" style={{ background: '#7c3aed' }} onClick={() => setPanel(panel === 'ai' ? '' : 'ai')}>✨ AI</button>
           <button className="btn ghost sm" onClick={() => setPanel(panel === 'history' ? '' : 'history')}>History</button>
           {info?.role === 'owner' && <button className="btn sm" onClick={() => setPanel(panel === 'share' ? '' : 'share')}>Share</button>}
         </div>
@@ -112,8 +113,74 @@ function BoardPage({ id }: { id: string }) {
       </div>
       <div className="bottom pill"><button className="btn ghost sm" onClick={() => eng?.zoomBy(1 / 1.25)}>−</button><span style={{ minWidth: 44, textAlign: 'center' }}>{zoom}%</span><button className="btn ghost sm" onClick={() => eng?.zoomBy(1.25)}>+</button><button className="btn ghost sm" onClick={() => eng?.fit()}>Fit</button>
         <span className="muted">{eng?.stats.total ?? 0} objects</span></div>
+      {panel === 'ai' && eng && <AiPanel id={id} eng={eng} canEdit={!!canEdit} />}
       {panel === 'share' && <SharePanel id={id} />}
       {panel === 'history' && <HistoryPanel id={id} canEdit={!!canEdit} />}
+    </div>
+  );
+}
+
+function AiPanel({ id, eng, canEdit }: { id: string; eng: Engine; canEdit: boolean }) {
+  const [prompt, setPrompt] = useState('');
+  const [job, setJob] = useState<{ kind: string; progress: number; message: string; status: string } | null>(null);
+  const [err, setErr] = useState('');
+  const nSel = eng.selectedStickyIds().length;
+
+  const run = async (kind: 'cluster' | 'diagram' | 'summary') => {
+    setErr('');
+    try {
+      const { job_id } = await api(`/api/boards/${id}/ai`, { body: { kind, ids: eng.selectedStickyIds(), prompt, anchor: eng.viewAnchor() } });
+      setJob({ kind, progress: 2, message: 'Queued…', status: 'queued' });
+      // poll progress; when ready, claim the result (atomic) and apply it as a local, undoable edit
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 500));
+        const j = await api(`/api/ai/jobs/${job_id}`);
+        setJob({ kind, progress: j.progress, message: j.message ?? '', status: j.status });
+        if (j.status === 'failed') throw new Error(j.message || 'AI job failed');
+        if (j.status === 'applied') break; // server fallback already applied it
+        if (j.status === 'ready') {
+          const { ops } = await api(`/api/ai/jobs/${job_id}/claim`, { body: {} });
+          const me = await api('/api/me');
+          eng.applyAi(job_id, ops, me.user);
+          eng.fit();
+          break;
+        }
+      }
+      setTimeout(() => setJob(null), 1500);
+    } catch (e: any) { setErr(e.message); setJob(null); }
+  };
+
+  const batches = eng.batches();
+  const busy = !!job;
+  return (
+    <div className="panel" style={{ width: 340 }}>
+      <h3>✨ AI facilitator</h3>
+      {!canEdit && <p className="muted">You need editor access to run AI edits.</p>}
+      <div className="item" style={{ display: 'block' }}>
+        <b>Cluster selected notes</b><div className="muted">{nSel} sticky note{nSel === 1 ? '' : 's'} selected</div>
+        <button className="btn sm" style={{ marginTop: 6 }} disabled={!canEdit || busy || nSel < 2} onClick={() => run('cluster')}>Group into themes</button>
+      </div>
+      <div className="item" style={{ display: 'block' }}>
+        <b>Text to diagram</b>
+        <input placeholder="e.g. draw the architecture of a URL shortener" value={prompt} onChange={(e) => setPrompt(e.target.value)} style={{ width: '100%', margin: '6px 0' }} />
+        <button className="btn sm" disabled={!canEdit || busy || !prompt.trim()} onClick={() => run('diagram')}>Draw diagram</button>
+      </div>
+      <div className="item" style={{ display: 'block' }}>
+        <b>Summarise board</b><div className="muted">Summary and action items as notes on the canvas</div>
+        <button className="btn sm" style={{ marginTop: 6 }} disabled={!canEdit || busy} onClick={() => run('summary')}>Summarise</button>
+      </div>
+      {job && <div style={{ marginTop: 10 }}>
+        <div style={{ height: 8, background: '#eee', borderRadius: 4, overflow: 'hidden' }}><div style={{ height: '100%', width: `${job.progress}%`, background: '#7c3aed', transition: 'width .3s' }} /></div>
+        <div className="muted" style={{ marginTop: 4 }}>{job.message}</div></div>}
+      {err && <div className="err">{err}</div>}
+      <h3 style={{ marginTop: 14 }}>Recent AI edits</h3>
+      {batches.slice(0, 6).map((b) => (
+        <div className="item" key={b.jobId}>
+          <span>{b.label}<div className="muted">by {b.by.name}{b.undone ? ' · undone' : ''}</div></span>
+          {canEdit && !b.undone && <button className="btn ghost sm" onClick={() => eng.undoAiBatch(b.jobId)}>Undo</button>}
+        </div>
+      ))}
+      {!batches.length && <p className="muted">None yet. Ctrl+Z also undoes your last AI edit.</p>}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import {
   config, pool, boardRole, canEdit, verifyToken, bearer, listObjects, writeObject, objectsMap, readObject,
   OBJECT_TYPES, type Role,
 } from '@mirro/shared';
+import { applyAiOps } from '@mirro/shared/ops';
 import { getDoc, releaseIfIdle } from './docs.ts';
 
 const MSG_SYNC = 0;
@@ -212,6 +213,22 @@ app.post('/api/boards/:id/versions/:vid/restore', async (req: any, reply) => {
     }
   }, 'restore');
   return { ok: true };
+});
+
+// ---------------------------------------------------------------- internal (worker -> sync, shared secret)
+const internalOnly = async (req: any, reply: any) => {
+  if (req.headers['x-internal-key'] !== config.internalKey) return reply.code(401).send({ error: 'internal only' });
+};
+app.get('/internal/boards/:id/objects', { preHandler: internalOnly }, async (req: any) => {
+  const live = await getDoc(req.params.id);
+  return { objects: listObjects(live.doc) };
+});
+/** Server-side fallback apply (requester disconnected): same applier, origin 'ai'. */
+app.post('/internal/boards/:id/apply-ops', { preHandler: internalOnly }, async (req: any) => {
+  const live = await getDoc(req.params.id);
+  const { jobId, ops, by } = req.body;
+  const created = applyAiOps(live.doc, jobId, ops, by, 'ai');
+  return { created };
 });
 
 app.get('/health', async () => ({ ok: true }));

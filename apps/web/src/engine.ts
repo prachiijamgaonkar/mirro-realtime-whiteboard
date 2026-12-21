@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { Provider, type Status } from './provider';
+import { applyAiOps, undoAiBatch, aiBatchesMap, type AiOps, type AiBatch } from '@mirro/shared/ops';
 
 export type Tool = 'select' | 'hand' | 'sticky' | 'rect' | 'ellipse' | 'text' | 'connector' | 'frame';
 export interface Obj {
@@ -29,7 +30,9 @@ export class Engine {
   awareness = new awarenessProtocol.Awareness(this.doc);
   provider: Provider;
   objects = this.doc.getMap<Y.Map<any>>('objects');
-  undo = new Y.UndoManager(this.objects, { trackedOrigins: new Set([LOCAL]), captureTimeout: 600 });
+  aiBatches = aiBatchesMap(this.doc);
+  // the aiBatches record is in scope too, so Ctrl+Z on an AI edit also removes its record
+  undo = new Y.UndoManager([this.objects, this.aiBatches], { trackedOrigins: new Set([LOCAL]), captureTimeout: 600 });
 
   // view
   zoom = 1; px = 0; py = 0;
@@ -71,6 +74,7 @@ export class Engine {
     this.awareness.setLocalStateField('user', user);
 
     this.objects.observeDeep(() => { this.dirtyObjs = true; this.invalidate(); this.onChange(); });
+    this.aiBatches.observe(() => this.onChange());
     this.awareness.on('change', () => { this.invalidate(); this.onPeers(this.peers()); });
 
     const on = <K extends keyof HTMLElementEventMap>(el: HTMLElement | Window, ev: string, fn: (e: any) => void, opts?: any) => {
@@ -150,6 +154,26 @@ export class Engine {
   setSelection(ids: string[]) { this.selection = new Set(ids); this.invalidate(); this.onChange(); }
   setTool(t: Tool) { this.tool = t; this.onTool(t); this.canvas.style.cursor = t === 'select' ? 'default' : t === 'hand' ? 'grab' : 'crosshair'; }
 
+  // ------------------------------------------------------------ AI edits
+  /** Apply an AI result as ONE local transaction: a single undo step for this user, synced to all. */
+  applyAi(jobId: string, ops: AiOps, by: { id: string; name: string }) {
+    if (!this.editable) return;
+    this.undo.stopCapturing();
+    applyAiOps(this.doc, jobId, ops, by, LOCAL);
+    this.undo.stopCapturing();
+  }
+  /** Any editor can undo any AI batch from the UI; it is itself an undoable local edit. */
+  undoAiBatch(jobId: string) {
+    if (!this.editable) return;
+    this.undo.stopCapturing();
+    undoAiBatch(this.doc, jobId, LOCAL);
+    this.undo.stopCapturing();
+  }
+  batches(): AiBatch[] { return [...this.aiBatches.values()].sort((a, b) => b.ts - a.ts); }
+  /** Top-left of what the user is looking at, in world coordinates (where new AI content lands). */
+  viewAnchor() { const [x, y] = this.toWorld(110, 90); return { x, y }; }
+  selectedStickyIds() { return this.selected().filter((o) => o.type === 'sticky').map((o) => o.id); }
+
   peers(): Peer[] {
     const out: Peer[] = [];
     this.awareness.getStates().forEach((s: any, id) => {
@@ -176,9 +200,9 @@ export class Engine {
     if (!objs.length) { this.zoom = 1; this.px = 80; this.py = 80; this.invalidate(); this.onViewport(); return; }
     const x1 = Math.min(...objs.map((o) => o.x)), y1 = Math.min(...objs.map((o) => o.y));
     const x2 = Math.max(...objs.map((o) => o.x + o.w)), y2 = Math.max(...objs.map((o) => o.y + o.h));
-    const W = this.canvas.clientWidth, H = this.canvas.clientHeight, pad = 60;
-    this.zoom = Math.min(2, Math.max(0.05, Math.min((W - pad * 2) / (x2 - x1 || 1), (H - pad * 2) / (y2 - y1 || 1))));
-    this.px = (W - (x2 - x1) * this.zoom) / 2 - x1 * this.zoom;
+    const W = this.canvas.clientWidth, H = this.canvas.clientHeight, pad = 60, L = 90; // L: room for the toolbar
+    this.zoom = Math.min(2, Math.max(0.05, Math.min((W - L - pad * 2) / (x2 - x1 || 1), (H - pad * 2) / (y2 - y1 || 1))));
+    this.px = L + (W - L - (x2 - x1) * this.zoom) / 2 - x1 * this.zoom;
     this.py = (H - (y2 - y1) * this.zoom) / 2 - y1 * this.zoom;
     this.invalidate(); this.onViewport();
   }
@@ -408,7 +432,7 @@ export class Engine {
       visible++;
       this.drawObject(c, o, z, lowDetail);
     }
-    for (const o of this.list) if (o.type === 'connector') { const s = this.connectorSeg(o); if (s) { visible++; this.drawConnector(c, s, this.selection.has(o.id), z); } }
+    for (const o of this.list) if (o.type === 'connector') { const s = this.connectorSeg(o); if (s) { visible++; this.drawConnector(c, s, this.selection.has(o.id), z, o.text); } }
 
     // selection chrome
     c.lineWidth = 1.5 / z; c.strokeStyle = '#6366f1';
@@ -478,10 +502,11 @@ export class Engine {
     c.textAlign = 'left';
   }
 
-  private drawConnector(c: CanvasRenderingContext2D, [x1, y1, x2, y2]: number[], sel: boolean, z: number) {
+  private drawConnector(c: CanvasRenderingContext2D, [x1, y1, x2, y2]: number[], sel: boolean, z: number, label = '') {
     c.strokeStyle = sel ? '#6366f1' : '#4b5563'; c.fillStyle = c.strokeStyle; c.lineWidth = (sel ? 2.5 : 2);
     c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
     const a = Math.atan2(y2 - y1, x2 - x1), s = 11;
+    if (label) { c.font = '13px system-ui'; const tw = c.measureText(label).width; const mx = (x1 + x2) / 2, my = (y1 + y2) / 2; c.fillStyle = '#f7f7fa'; c.fillRect(mx - tw / 2 - 4, my - 9, tw + 8, 18); c.fillStyle = '#374151'; c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillText(label, mx, my); c.textAlign = 'left'; c.fillStyle = c.strokeStyle; }
     c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - s * Math.cos(a - 0.4), y2 - s * Math.sin(a - 0.4)); c.lineTo(x2 - s * Math.cos(a + 0.4), y2 - s * Math.sin(a + 0.4)); c.closePath(); c.fill();
   }
 }
