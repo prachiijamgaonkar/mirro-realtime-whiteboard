@@ -110,7 +110,7 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
     live.awareness.off('update', onAwareness);
     awarenessProtocol.removeAwarenessStates(live.awareness, [...controlled], null);
     live.conns.delete(ws);
-    if (live.conns.size === 0) setTimeout(() => releaseIfIdle(boardId).catch(console.error), 5000);
+    if (live.conns.size === 0) setTimeout(() => releaseIfIdle(boardId).catch(console.error), 35_000);
   });
 
   // greet: send server state vector (step1) and current awareness

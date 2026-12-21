@@ -1,0 +1,88 @@
+# Mirro
+
+A realtime collaborative whiteboard with an AI facilitator. Many people edit one infinite canvas at the
+same time without conflicts, offline edits merge cleanly, and an AI facilitator clusters sticky notes,
+turns text into diagrams, summarises the board and reviews system designs.
+
+- **Realtime:** Yjs CRDT over WebSockets, live cursors, reconnect and offline merge, 2 sync instances over Redis.
+- **Canvas:** infinite pan/zoom, stickies, shapes, text, connectors, frames, per-user undo/redo, export (PNG/SVG/PDF), templates.
+- **Teams:** accounts, workspaces, owner/editor/commenter/viewer roles enforced on the server, share links.
+- **History:** snapshot compaction, named versions, restore.
+- **Comments:** threads, @mentions, resolve, notifications.
+- **AI:** cluster, text to diagram, summary (async, undoable CRDT edits), critique (leaves comments). Voice to sticky notes.
+
+Architecture and the reasoning behind it: [docs/architecture.md](docs/architecture.md).
+
+## Layout
+
+```
+frontend/          React + Vite canvas app (canvas engine, Yjs provider, UI)
+backend/api/       auth, workspaces, boards, roles, share links, comments, notifications, AI job API
+backend/sync/      realtime sync server (Yjs), persistence, object REST hooks, version history
+backend/worker/    async AI worker (BullMQ): LLM calls, layout, result delivery
+shared/            schema.sql, roles, auth tokens, board object model, AI edit applier (ops.ts)
+deploy/            Dockerfiles, nginx config, env template
+docs/              architecture notes
+docker-compose.yml full stack: postgres, redis, api, 2x sync, worker, nginx + built frontend
+```
+
+## Run locally (development)
+
+Needs Node 22+, Postgres and Redis.
+
+```bash
+createdb mirro
+cp .env.example .env          # defaults work for a local Postgres/Redis
+npm install
+npm run migrate
+npm run dev:all               # api :4000, sync :4001, worker, web :5173
+```
+
+Open http://localhost:5173. Without `ANTHROPIC_API_KEY` the AI worker runs an offline keyword heuristic
+(it says so in the progress message); set the key in `.env` to use the real model.
+
+## Run the full stack with Docker (what production runs)
+
+```bash
+cp deploy/prod.env.example deploy/prod.env     # set JWT_SECRET, INTERNAL_KEY, POSTGRES_PASSWORD, ANTHROPIC_API_KEY
+docker compose --env-file deploy/prod.env up -d --build
+```
+
+nginx on `WEB_PORT` (default 80) serves the frontend and routes `/sync/*` and the object/version
+REST endpoints to the two sync instances, and everything else under `/api` to the API.
+
+## Evaluation test hooks
+
+Enabled only when `ENABLE_EVAL=1`.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/eval/session` | new board with four users: `{board_id, owner_token, editor_token, commenter_token, viewer_token}` |
+| `GET /api/boards/{id}/objects` | `{"objects": [{id,type,x,y,w,h,text,...}]}` (any role) |
+| `POST /api/boards/{id}/objects` | create (`type`: sticky, rect, ellipse, text, connector, frame); returns `{id}` (editor+) |
+| `PATCH /api/boards/{id}/objects/{oid}` | update fields (editor+) |
+
+Send `Authorization: Bearer <token>`. These go through the same in-memory Yjs document the browsers are
+connected to, so every open browser sees the change live. Viewer and commenter writes return 403.
+
+## Tests
+
+```bash
+npm test      # needs the api, sync and worker running (npm run dev:all, or the docker stack)
+```
+
+| Suite | What it proves |
+|---|---|
+| `backend/sync` | 6 concurrent editors lose no edits; different fields of one object both survive; roles enforced on REST and WebSocket; offline edits merge; version save/restore; snapshot compaction and exact restore |
+| `backend/worker` | AI edit applies once, undo restores the exact prior state for any user, requester's `Y.UndoManager` undoes it in one step and syncs to a peer, server fallback applies it if the requester left, role checks, critique comments |
+| `backend/api` | comment permissions, mention and reply notifications, resolve/delete rules |
+
+The sync suite can also be pointed at the docker stack (two sync instances behind nginx):
+`API_URL=http://localhost:8080 SYNC_URL=http://localhost:8080 npx tsx --test backend/sync/test/sync.test.ts`
+
+## Known limitations
+
+- Comments and notifications refresh by polling (3–4 s), not push.
+- Voice input uses the browser's SpeechRecognition (Chrome, Edge, Safari); it is not available in Firefox.
+- Deleting an object while someone edits one of its fields: the delete wins (the field edit lands on a removed object).
+- Comment threads are not part of version history; restoring a version restores canvas objects only.

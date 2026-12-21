@@ -30,6 +30,14 @@ export interface LiveDoc {
 }
 
 const docs = new Map<string, Promise<LiveDoc>>();
+const liveSet = new Set<LiveDoc>();
+
+/** Periodic compaction: catches bursts that finished inside the SAFE_AGE window of the size-triggered attempt. */
+setInterval(() => {
+  for (const live of liveSet) {
+    if (live.updatesSinceSnapshot > 0) live.writeChain = live.writeChain.then(() => compact(live)).catch((e) => console.error('compact failed', e));
+  }
+}, 30_000).unref();
 
 export const pub = new Redis(config.redisUrl, { lazyConnect: false, maxRetriesPerRequest: null });
 const sub = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
@@ -93,6 +101,7 @@ async function load(boardId: string): Promise<LiveDoc> {
   }, 'load');
   live.updatesSinceSnapshot = ups.rows.length;
   live.lastUpdateId = Math.max(live.lastUpdateId, Number(ups.rows.at(-1)?.id ?? upTo));
+  liveSet.add(live);
   return live;
 }
 
@@ -150,6 +159,7 @@ export async function releaseIfIdle(boardId: string) {
   if (live.updatesSinceSnapshot > 0) await compact(live);
   if (live.conns.size > 0) return; // someone reconnected meanwhile
   docs.delete(boardId);
+  liveSet.delete(live);
   byChannel.delete(`mirro:doc:${boardId}`);
   byChannel.delete(`mirro:aware:${boardId}`);
   await sub.unsubscribe(`mirro:doc:${boardId}`, `mirro:aware:${boardId}`);
