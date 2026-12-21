@@ -1,0 +1,5 @@
+# Automatic HTTPS (Let's Encrypt). WebSockets pass through reverse_proxy unchanged.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy web:80
+}

@@ -61,7 +61,17 @@ services:
   web:
     build: { context: ., dockerfile: deploy/Dockerfile.frontend }
     restart: unless-stopped
-    ports: ["${WEB_PORT:-80}:80"]
+    ports: ["${WEB_BIND:-0.0.0.0}:${WEB_PORT:-80}:80"]
     depends_on: [api, sync1, sync2]
 
-volumes: { pgdata: {}, redisdata: {} }
+  # Optional automatic HTTPS (profile "https"): needs DOMAIN pointing at this server. Web then binds to localhost only.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN:-}" }
+    volumes: [./deploy/Caddyfile:/etc/caddy/Caddyfile:ro, caddy_data:/data]
+    depends_on: [web]
+
+volumes: { pgdata: {}, redisdata: {}, caddy_data: {} }
