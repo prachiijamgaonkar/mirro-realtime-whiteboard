@@ -1,0 +1,176 @@
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import cors from '@fastify/cors';
+import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
+import { config, pool, signToken, verifyToken, bearer, boardRole, atLeast, type Role } from '@mirro/shared';
+
+const app = Fastify({ logger: false });
+// accept empty JSON bodies (e.g. POST with content-type json and no payload)
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  try { done(null, body ? JSON.parse(body as string) : {}); } catch (e: any) { e.statusCode = 400; done(e); }
+});
+await app.register(cors, { origin: true });
+
+type Req = FastifyRequest & { uid?: string };
+
+async function auth(req: Req, reply: FastifyReply) {
+  const uid = verifyToken(bearer(req.headers.authorization));
+  if (!uid) return reply.code(401).send({ error: 'unauthenticated' });
+  req.uid = uid;
+}
+const needAuth = { preHandler: auth };
+
+// ---------------------------------------------------------------- auth
+app.post('/api/auth/signup', async (req: any, reply) => {
+  const { email, name, password } = req.body ?? {};
+  if (!email || !name || !password || password.length < 6) return reply.code(400).send({ error: 'email, name and password (6+) required' });
+  const exists = await pool.query('SELECT 1 FROM users WHERE email=$1', [email.toLowerCase()]);
+  if (exists.rowCount) return reply.code(409).send({ error: 'email already registered' });
+  const { rows } = await pool.query('INSERT INTO users(email,name,password_hash) VALUES ($1,$2,$3) RETURNING id,email,name', [
+    email.toLowerCase(), name, await bcrypt.hash(password, 10),
+  ]);
+  // every user gets a personal workspace
+  const ws = await pool.query('INSERT INTO workspaces(name,owner_id) VALUES ($1,$2) RETURNING id', [`${name}'s workspace`, rows[0].id]);
+  await pool.query(`INSERT INTO workspace_members VALUES ($1,$2,'owner')`, [ws.rows[0].id, rows[0].id]);
+  return { token: signToken(rows[0].id), user: rows[0] };
+});
+
+app.post('/api/auth/login', async (req: any, reply) => {
+  const { email, password } = req.body ?? {};
+  const { rows } = await pool.query('SELECT * FROM users WHERE email=$1', [String(email ?? '').toLowerCase()]);
+  if (!rows[0] || !(await bcrypt.compare(password ?? '', rows[0].password_hash))) return reply.code(401).send({ error: 'invalid credentials' });
+  return { token: signToken(rows[0].id), user: { id: rows[0].id, email: rows[0].email, name: rows[0].name } };
+});
+
+app.get('/api/me', needAuth, async (req: Req) => {
+  const { rows } = await pool.query('SELECT id,email,name FROM users WHERE id=$1', [req.uid]);
+  return { user: rows[0] };
+});
+
+// ---------------------------------------------------------------- workspaces & boards
+app.get('/api/workspaces', needAuth, async (req: Req) => {
+  const { rows } = await pool.query(
+    `SELECT w.id, w.name, m.role FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id WHERE m.user_id=$1 ORDER BY w.created_at`,
+    [req.uid],
+  );
+  return { workspaces: rows };
+});
+
+app.post('/api/workspaces', needAuth, async (req: any) => {
+  const { rows } = await pool.query('INSERT INTO workspaces(name,owner_id) VALUES ($1,$2) RETURNING id,name', [req.body?.name ?? 'Untitled', req.uid]);
+  await pool.query(`INSERT INTO workspace_members VALUES ($1,$2,'owner')`, [rows[0].id, req.uid]);
+  return rows[0];
+});
+
+app.post('/api/workspaces/:id/members', needAuth, async (req: any, reply) => {
+  const me = await pool.query('SELECT role FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [req.params.id, req.uid]);
+  if (me.rows[0]?.role !== 'owner') return reply.code(403).send({ error: 'only owners can add members' });
+  const u = await pool.query('SELECT id FROM users WHERE email=$1', [String(req.body?.email ?? '').toLowerCase()]);
+  if (!u.rows[0]) return reply.code(404).send({ error: 'no such user' });
+  const role: Role = ['editor', 'commenter', 'viewer'].includes(req.body?.role) ? req.body.role : 'viewer';
+  await pool.query(
+    `INSERT INTO workspace_members VALUES ($1,$2,$3) ON CONFLICT (workspace_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
+    [req.params.id, u.rows[0].id, role],
+  );
+  return { ok: true };
+});
+
+app.get('/api/workspaces/:id/boards', needAuth, async (req: any, reply) => {
+  const m = await pool.query('SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [req.params.id, req.uid]);
+  if (!m.rowCount) return reply.code(403).send({ error: 'forbidden' });
+  const { rows } = await pool.query('SELECT id,name,created_at FROM boards WHERE workspace_id=$1 ORDER BY created_at DESC', [req.params.id]);
+  return { boards: rows };
+});
+
+app.post('/api/workspaces/:id/boards', needAuth, async (req: any, reply) => {
+  const m = await pool.query('SELECT role FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [req.params.id, req.uid]);
+  if (!atLeast(m.rows[0]?.role, 'editor')) return reply.code(403).send({ error: 'need editor role' });
+  const { rows } = await pool.query('INSERT INTO boards(workspace_id,name,created_by) VALUES ($1,$2,$3) RETURNING id,name', [
+    req.params.id, req.body?.name ?? 'Untitled board', req.uid,
+  ]);
+  await pool.query(`INSERT INTO board_members VALUES ($1,$2,'owner')`, [rows[0].id, req.uid]);
+  return rows[0];
+});
+
+app.get('/api/boards/:id', needAuth, async (req: any, reply) => {
+  const role = await boardRole(req.uid, req.params.id);
+  if (!role) return reply.code(403).send({ error: 'forbidden' });
+  const { rows } = await pool.query('SELECT id,name,workspace_id,share_token,share_role FROM boards WHERE id=$1', [req.params.id]);
+  const b = rows[0];
+  if (role !== 'owner') b.share_token = null; // only owners see the link
+  return { board: b, role };
+});
+
+app.get('/api/boards/:id/members', needAuth, async (req: any, reply) => {
+  if (!(await boardRole(req.uid, req.params.id))) return reply.code(403).send({ error: 'forbidden' });
+  const { rows } = await pool.query(
+    `SELECT u.id,u.name,u.email,COALESCE(bm.role,wm.role) role FROM boards b
+       JOIN workspace_members wm ON wm.workspace_id=b.workspace_id
+       JOIN users u ON u.id=wm.user_id
+       LEFT JOIN board_members bm ON bm.board_id=b.id AND bm.user_id=u.id WHERE b.id=$1
+     UNION SELECT u.id,u.name,u.email,bm.role FROM board_members bm JOIN users u ON u.id=bm.user_id WHERE bm.board_id=$1`,
+    [req.params.id],
+  );
+  return { members: rows };
+});
+
+// ---------------------------------------------------------------- share links
+app.post('/api/boards/:id/share', needAuth, async (req: any, reply) => {
+  if ((await boardRole(req.uid, req.params.id)) !== 'owner') return reply.code(403).send({ error: 'only owners can share' });
+  const role = ['editor', 'commenter', 'viewer'].includes(req.body?.role) ? req.body.role : 'viewer';
+  const token = randomBytes(18).toString('base64url');
+  await pool.query('UPDATE boards SET share_token=$1, share_role=$2 WHERE id=$3', [token, role, req.params.id]);
+  return { share_token: token, role };
+});
+
+app.delete('/api/boards/:id/share', needAuth, async (req: any, reply) => {
+  if ((await boardRole(req.uid, req.params.id)) !== 'owner') return reply.code(403).send({ error: 'only owners can share' });
+  await pool.query('UPDATE boards SET share_token=NULL, share_role=NULL WHERE id=$1', [req.params.id]);
+  return { ok: true };
+});
+
+/** Redeem a share link: grants the link's role (never downgrades an existing higher role). */
+app.post('/api/share/:token/join', needAuth, async (req: any, reply) => {
+  const { rows } = await pool.query('SELECT id, share_role FROM boards WHERE share_token=$1', [req.params.token]);
+  if (!rows[0]) return reply.code(404).send({ error: 'invalid or revoked link' });
+  const existing = await boardRole(req.uid, rows[0].id);
+  if (!atLeast(existing, rows[0].share_role)) {
+    await pool.query(
+      `INSERT INTO board_members VALUES ($1,$2,$3) ON CONFLICT (board_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
+      [rows[0].id, req.uid, rows[0].share_role],
+    );
+  }
+  return { board_id: rows[0].id };
+});
+
+// ---------------------------------------------------------------- eval hook
+if (config.enableEval) {
+  app.post('/api/eval/session', async () => {
+    const tag = randomBytes(4).toString('hex');
+    const roles: Role[] = ['owner', 'editor', 'commenter', 'viewer'];
+    const hash = await bcrypt.hash(randomBytes(8).toString('hex'), 4);
+    const users: Record<string, string> = {};
+    for (const r of roles) {
+      const u = await pool.query('INSERT INTO users(email,name,password_hash) VALUES ($1,$2,$3) RETURNING id', [`${r}-${tag}@eval.test`, `Eval ${r}`, hash]);
+      users[r] = u.rows[0].id;
+    }
+    const ws = await pool.query('INSERT INTO workspaces(name,owner_id) VALUES ($1,$2) RETURNING id', [`Eval ${tag}`, users.owner]);
+    const board = await pool.query('INSERT INTO boards(workspace_id,name,created_by) VALUES ($1,$2,$3) RETURNING id', [ws.rows[0].id, `Eval board ${tag}`, users.owner]);
+    for (const r of roles) {
+      await pool.query('INSERT INTO workspace_members VALUES ($1,$2,$3)', [ws.rows[0].id, users[r], r]);
+      await pool.query('INSERT INTO board_members VALUES ($1,$2,$3)', [board.rows[0].id, users[r], r]);
+    }
+    return {
+      board_id: board.rows[0].id,
+      owner_token: signToken(users.owner),
+      editor_token: signToken(users.editor),
+      commenter_token: signToken(users.commenter),
+      viewer_token: signToken(users.viewer),
+    };
+  });
+}
+
+app.get('/health', async () => ({ ok: true }));
+
+await app.listen({ port: config.apiPort, host: '0.0.0.0' });
+console.log(`api listening on ${config.apiPort}`);

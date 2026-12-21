@@ -1,0 +1,14 @@
+{
+  "name": "mirro",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "services/*", "apps/*"],
+  "scripts": {
+    "dev:api": "npm -w services/api run dev",
+    "dev:sync": "npm -w services/sync run dev",
+    "dev:worker": "npm -w services/worker run dev",
+    "dev:web": "npm -w apps/web run dev",
+    "migrate": "npm -w packages/shared run migrate",
+    "test": "npm -w services/sync run test"
+  }
+}

@@ -1,0 +1,222 @@
+import Fastify from 'fastify';
+import { WebSocketServer, WebSocket } from 'ws';
+import * as Y from 'yjs';
+import * as syncProtocol from 'y-protocols/sync';
+import * as awarenessProtocol from 'y-protocols/awareness';
+import * as encoding from 'lib0/encoding';
+import * as decoding from 'lib0/decoding';
+import { randomUUID } from 'node:crypto';
+import {
+  config, pool, boardRole, canEdit, verifyToken, bearer, listObjects, writeObject, objectsMap, readObject,
+  OBJECT_TYPES, type Role,
+} from '@mirro/shared';
+import { getDoc, releaseIfIdle } from './docs.ts';
+
+const MSG_SYNC = 0;
+const MSG_AWARENESS = 1;
+
+const app = Fastify({ logger: false, bodyLimit: 10 * 1024 * 1024 });
+// accept empty JSON bodies (e.g. POST with content-type json and no payload)
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  try { done(null, body ? JSON.parse(body as string) : {}); } catch (e: any) { e.statusCode = 400; done(e); }
+});
+
+// ---------------------------------------------------------------- WebSocket
+const wss = new WebSocketServer({ noServer: true });
+
+app.server.on('upgrade', async (req, socket, head) => {
+  try {
+    const url = new URL(req.url ?? '', 'http://x');
+    const m = url.pathname.match(/^\/sync\/([0-9a-f-]{36})$/);
+    if (!m) throw new Error('bad path');
+    const uid = verifyToken(url.searchParams.get('token'));
+    if (!uid) throw new Error('unauthenticated');
+    const role = await boardRole(uid, m[1]);
+    if (!role) throw new Error('forbidden');
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, m[1], uid, role));
+  } catch {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    socket.destroy();
+  }
+});
+
+async function onConnection(ws: WebSocket, boardId: string, uid: string, role: Role) {
+  const live = await getDoc(boardId);
+  const writable = canEdit(role); // enforced here, on the server, per connection
+  live.conns.add(ws);
+  const controlled = new Set<number>(); // awareness client ids owned by this socket
+  ws.binaryType = 'arraybuffer';
+
+  const send = (buf: Uint8Array) => ws.readyState === WebSocket.OPEN && ws.send(buf);
+
+  const onDocUpdate = (update: Uint8Array, origin: unknown) => {
+    if (origin === ws) return; // don't echo to the sender
+    const e = encoding.createEncoder();
+    encoding.writeVarUint(e, MSG_SYNC);
+    syncProtocol.writeUpdate(e, update);
+    send(encoding.toUint8Array(e));
+  };
+  const onAwareness = ({ added, updated, removed }: any, origin: unknown) => {
+    const changed = [...added, ...updated, ...removed];
+    if (origin === ws) {
+      added.forEach((c: number) => controlled.add(c));
+      removed.forEach((c: number) => controlled.delete(c));
+    }
+    const e = encoding.createEncoder();
+    encoding.writeVarUint(e, MSG_AWARENESS);
+    encoding.writeVarUint8Array(e, awarenessProtocol.encodeAwarenessUpdate(live.awareness, changed));
+    send(encoding.toUint8Array(e));
+  };
+  live.doc.on('update', onDocUpdate);
+  live.awareness.on('update', onAwareness);
+
+  ws.on('message', (data: ArrayBuffer) => {
+    try {
+      const dec = decoding.createDecoder(new Uint8Array(data));
+      const type = decoding.readVarUint(dec);
+      if (type === MSG_SYNC) {
+        const reply = encoding.createEncoder();
+        encoding.writeVarUint(reply, MSG_SYNC);
+        const sub = decoding.readVarUint(dec); // 0=step1, 1=step2, 2=update
+        if (sub === 0) {
+          syncProtocol.readSyncStep1(dec, reply, live.doc);
+        } else if (writable) {
+          // step2 / update from a client: apply with the socket as origin
+          if (sub === 1) syncProtocol.readSyncStep2(dec, live.doc, ws);
+          else syncProtocol.readUpdate(dec, live.doc, ws);
+        } // else: viewer/commenter write -> silently dropped
+        if (encoding.length(reply) > 1) send(encoding.toUint8Array(reply));
+      } else if (type === MSG_AWARENESS) {
+        awarenessProtocol.applyAwarenessUpdate(live.awareness, decoding.readVarUint8Array(dec), ws);
+      }
+    } catch (e) {
+      console.error('ws message error', e);
+    }
+  });
+
+  ws.on('close', () => {
+    live.doc.off('update', onDocUpdate);
+    live.awareness.off('update', onAwareness);
+    awarenessProtocol.removeAwarenessStates(live.awareness, [...controlled], null);
+    live.conns.delete(ws);
+    if (live.conns.size === 0) setTimeout(() => releaseIfIdle(boardId).catch(console.error), 5000);
+  });
+
+  // greet: send server state vector (step1) and current awareness
+  const e = encoding.createEncoder();
+  encoding.writeVarUint(e, MSG_SYNC);
+  syncProtocol.writeSyncStep1(e, live.doc);
+  send(encoding.toUint8Array(e));
+  const states = live.awareness.getStates();
+  if (states.size > 0) {
+    const a = encoding.createEncoder();
+    encoding.writeVarUint(a, MSG_AWARENESS);
+    encoding.writeVarUint8Array(a, awarenessProtocol.encodeAwarenessUpdate(live.awareness, [...states.keys()]));
+    send(encoding.toUint8Array(a));
+  }
+}
+
+// ---------------------------------------------------------------- REST: objects (go through the same CRDT)
+async function authBoard(req: any, reply: any, need: 'read' | 'write') {
+  const uid = verifyToken(bearer(req.headers.authorization));
+  if (!uid) return reply.code(401).send({ error: 'unauthenticated' });
+  const role = await boardRole(uid, req.params.id);
+  if (!role) return reply.code(403).send({ error: 'forbidden' });
+  if (need === 'write' && !canEdit(role)) return reply.code(403).send({ error: 'role cannot edit' });
+  return { uid, role };
+}
+
+app.get('/api/boards/:id/objects', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'read');
+  if (!a || 'statusCode' in a) return;
+  const live = await getDoc(req.params.id);
+  return { objects: listObjects(live.doc) };
+});
+
+app.post('/api/boards/:id/objects', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'write');
+  if (!a || 'statusCode' in a) return;
+  const b = req.body ?? {};
+  if (!OBJECT_TYPES.includes(b.type)) return reply.code(400).send({ error: 'invalid type' });
+  const live = await getDoc(req.params.id);
+  const id = randomUUID();
+  writeObject(live.doc, id, { w: 160, h: 120, text: '', x: 0, y: 0, ...b }, 'api');
+  return reply.code(201).send({ id });
+});
+
+app.patch('/api/boards/:id/objects/:oid', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'write');
+  if (!a || 'statusCode' in a) return;
+  const live = await getDoc(req.params.id);
+  if (!objectsMap(live.doc).has(req.params.oid)) return reply.code(404).send({ error: 'not found' });
+  if (req.body?.type && !OBJECT_TYPES.includes(req.body.type)) return reply.code(400).send({ error: 'invalid type' });
+  writeObject(live.doc, req.params.oid, req.body ?? {}, 'api');
+  return { ok: true };
+});
+
+app.delete('/api/boards/:id/objects/:oid', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'write');
+  if (!a || 'statusCode' in a) return;
+  const live = await getDoc(req.params.id);
+  live.doc.transact(() => objectsMap(live.doc).delete(req.params.oid), 'api');
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- Version history
+app.get('/api/boards/:id/versions', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'read');
+  if (!a || 'statusCode' in a) return;
+  const { rows } = await pool.query(
+    `SELECT id, label, created_at, created_by FROM board_snapshots WHERE board_id=$1 AND kind='version' ORDER BY id DESC`,
+    [req.params.id],
+  );
+  return { versions: rows };
+});
+
+app.post('/api/boards/:id/versions', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'write');
+  if (!a || 'statusCode' in a) return;
+  const live = await getDoc(req.params.id);
+  const { rows } = await pool.query(
+    `INSERT INTO board_snapshots(board_id,state,up_to_update_id,kind,label,created_by) VALUES ($1,$2,0,'version',$3,$4) RETURNING id`,
+    [req.params.id, Buffer.from(Y.encodeStateAsUpdate(live.doc)), req.body?.label ?? 'Manual save', a.uid],
+  );
+  return reply.code(201).send({ id: rows[0].id });
+});
+
+/**
+ * Restore = a normal CRDT edit, not a rewrite of history: we diff the live doc against the
+ * snapshot and apply the difference in one transaction, so every connected client sees it
+ * live and a restore can itself be undone by restoring a newer version.
+ */
+app.post('/api/boards/:id/versions/:vid/restore', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'write');
+  if (!a || 'statusCode' in a) return;
+  const { rows } = await pool.query(`SELECT state FROM board_snapshots WHERE id=$1 AND board_id=$2 AND kind='version'`, [req.params.vid, req.params.id]);
+  if (!rows[0]) return reply.code(404).send({ error: 'not found' });
+  const live = await getDoc(req.params.id);
+  // auto-save the pre-restore state so a restore is reversible
+  await pool.query(`INSERT INTO board_snapshots(board_id,state,up_to_update_id,kind,label,created_by) VALUES ($1,$2,0,'version','Before restore',$3)`,
+    [req.params.id, Buffer.from(Y.encodeStateAsUpdate(live.doc)), a.uid]);
+  const old = new Y.Doc();
+  Y.applyUpdate(old, new Uint8Array(rows[0].state));
+  const target = new Map<string, Record<string, unknown>>();
+  objectsMap(old).forEach((m, id) => target.set(id, readObject(m) as any));
+  live.doc.transact(() => {
+    const cur = objectsMap(live.doc);
+    for (const id of [...cur.keys()]) if (!target.has(id)) cur.delete(id);
+    for (const [id, fields] of target) {
+      const m = cur.get(id);
+      if (m) for (const k of [...m.keys()]) if (!(k in fields)) m.delete(k);
+      writeObject(live.doc, id, fields, 'restore');
+    }
+  }, 'restore');
+  return { ok: true };
+});
+
+app.get('/health', async () => ({ ok: true }));
+
+process.on('SIGTERM', () => process.exit(0));
+
+await app.listen({ port: config.syncPort, host: '0.0.0.0' });
+console.log(`sync listening on ${config.syncPort}`);
