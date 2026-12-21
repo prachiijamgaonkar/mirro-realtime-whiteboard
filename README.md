@@ -11,7 +11,7 @@ turns text into diagrams, summarises the board and reviews system designs.
 - **Comments:** threads, @mentions, resolve, notifications.
 - **AI:** cluster, text to diagram, summary (async, undoable CRDT edits), critique (leaves comments). Voice to sticky notes.
 
-Architecture and the reasoning behind it: [docs/architecture.md](docs/architecture.md).
+Docs: [architecture](docs/architecture.md) · [deployment guide](docs/deployment.md) · [walkthrough prep](docs/walkthrough.md).
 
 ## Layout
 
@@ -50,6 +50,10 @@ docker compose --env-file deploy/prod.env up -d --build
 
 nginx on `WEB_PORT` (default 80) serves the frontend and routes `/sync/*` and the object/version
 REST endpoints to the two sync instances, and everything else under `/api` to the API.
+
+## Deploy to a server
+
+`sudo bash deploy/setup-server.sh [domain]` on a fresh Ubuntu VPS. Full guide: [docs/deployment.md](docs/deployment.md).
 
 ## Evaluation test hooks
 
