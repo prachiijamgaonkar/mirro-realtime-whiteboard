@@ -17,6 +17,7 @@ export class Provider {
   status: Status = 'connecting';
   synced = false;
   onStatus: (s: Status) => void = () => {};
+  onSynced: () => void = () => {};
   private retry = 0;
   private closed = false;
   private timer: any;
@@ -78,7 +79,7 @@ export class Provider {
         const reply = encoding.createEncoder();
         encoding.writeVarUint(reply, 0);
         const sub = syncProtocol.readSyncMessage(dec, reply, this.doc, this);
-        if (sub === 1) this.synced = true; // got server step2
+        if (sub === 1) { this.synced = true; this.onSynced(); } // got server step2
         if (encoding.length(reply) > 1) this.send(reply);
       } else if (type === 1) {
         awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(dec), this);

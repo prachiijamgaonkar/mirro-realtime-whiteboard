@@ -1,0 +1,67 @@
+# Whole stack:  docker compose --env-file deploy/prod.env up -d --build
+# Public entrypoint is the `web` container (port WEB_PORT, default 80).
+x-backend: &backend
+  build: { context: ., dockerfile: deploy/Dockerfile.backend }
+  restart: unless-stopped
+  environment: &env
+    DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:-mirro}@postgres:5432/mirro
+    REDIS_URL: redis://redis:6379
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+    INTERNAL_KEY: ${INTERNAL_KEY:?set INTERNAL_KEY}
+    ENABLE_EVAL: ${ENABLE_EVAL:-0}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    AI_MODEL: ${AI_MODEL:-claude-sonnet-5-5}
+    SYNC_INTERNAL_URL: http://sync1:4001
+  depends_on: &deps
+    postgres: { condition: service_healthy }
+    redis: { condition: service_started }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: mirro, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-mirro}", POSTGRES_DB: mirro }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U mirro"], interval: 3s, timeout: 3s, retries: 20 }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["npm", "run", "migrate", "-w", "shared"]
+
+  api:
+    <<: *backend
+    command: ["npm", "run", "start", "-w", "backend/api"]
+    environment: { <<: *env, API_PORT: "4000" }
+    depends_on: { <<: *deps, migrate: { condition: service_completed_successfully } }
+
+  sync1:
+    <<: *backend
+    command: ["npm", "run", "start", "-w", "backend/sync"]
+    environment: { <<: *env, SYNC_PORT: "4001" }
+    depends_on: { <<: *deps, migrate: { condition: service_completed_successfully } }
+
+  sync2:
+    <<: *backend
+    command: ["npm", "run", "start", "-w", "backend/sync"]
+    environment: { <<: *env, SYNC_PORT: "4001" }
+    depends_on: { <<: *deps, migrate: { condition: service_completed_successfully } }
+
+  worker:
+    <<: *backend
+    command: ["npm", "run", "start", "-w", "backend/worker"]
+    depends_on: { <<: *deps, migrate: { condition: service_completed_successfully } }
+
+  web:
+    build: { context: ., dockerfile: deploy/Dockerfile.frontend }
+    restart: unless-stopped
+    ports: ["${WEB_PORT:-80}:80"]
+    depends_on: [api, sync1, sync2]
+
+volumes: { pgdata: {}, redisdata: {} }

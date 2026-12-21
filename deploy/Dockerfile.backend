@@ -1,0 +1,13 @@
+# One image for api, sync and worker; compose picks the service with `command`.
+FROM node:22-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY shared/package.json shared/
+COPY backend/api/package.json backend/api/
+COPY backend/sync/package.json backend/sync/
+COPY backend/worker/package.json backend/worker/
+COPY frontend/package.json frontend/
+RUN npm ci --ignore-scripts
+COPY shared shared
+COPY backend backend
+ENV NODE_ENV=production

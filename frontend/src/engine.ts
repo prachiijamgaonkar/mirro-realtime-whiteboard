@@ -66,6 +66,11 @@ export class Engine {
   private ro: ResizeObserver;
   private cleanup: Array<() => void> = [];
   stats = { visible: 0, total: 0, ms: 0 };
+  /** ms from engine creation until the first full sync from the server (load-time metric). */
+  loadMs: number | null = null;
+  /** ms since navigation start when the board first became fully loaded (what a user perceives). */
+  readyAtMs: number | null = null;
+  private t0 = performance.now();
 
   constructor(private canvas: HTMLCanvasElement, private host: HTMLElement, boardId: string, token: string, user: { name: string; color: string }) {
     this.user = user;
@@ -73,9 +78,10 @@ export class Engine {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     this.provider = new Provider(() => `${proto}://${location.host}/sync/${boardId}?token=${encodeURIComponent(token)}`, this.doc, this.awareness);
     this.provider.onStatus = (s) => this.onStatus(s);
+    this.provider.onSynced = () => { if (this.loadMs == null) { this.refresh(); this.loadMs = Math.round(performance.now() - this.t0); this.readyAtMs = Math.round(performance.now()); } };
     this.awareness.setLocalStateField('user', user);
 
-    this.objects.observeDeep(() => { this.dirtyObjs = true; this.invalidate(); this.onChange(); });
+    this.objects.observeDeep(() => { this.dirtyObjs = true; this.refresh(); this.invalidate(); this.onChange(); });
     this.aiBatches.observe(() => this.onChange());
     this.awareness.on('change', () => { this.invalidate(); this.onPeers(this.peers()); });
 
@@ -354,7 +360,7 @@ export class Engine {
       const o = this.get(d.id);
       if (o && o.w < 8 && o.h < 8) { const [dw, dh] = DEFAULTS[o.type]; this.set(d.id, { w: dw, h: dh, x: o.x - (o.type === 'sticky' ? dw / 2 : 0), y: o.y - (o.type === 'sticky' ? dh / 2 : 0) }); }
       this.setTool('select');
-      if (o && (o.type === 'sticky' || o.type === 'text')) setTimeout(() => this.beginEdit(d.id), 30);
+      if (o && (o.type === 'sticky' || o.type === 'text')) this.beginEdit(d.id);
     }
     if (d.k === 'connect') {
       const hit = this.hitObject(wx, wy, true);
@@ -376,7 +382,7 @@ export class Engine {
     const [sx, sy] = this.pt(e); const [wx, wy] = this.toWorld(sx, sy);
     const hit = this.hitObject(wx, wy, true);
     if (hit) this.beginEdit(hit.id);
-    else if (this.editable) { const [w, h] = DEFAULTS.sticky; const id = this.create('sticky', wx - w / 2, wy - h / 2, w, h); this.selection = new Set([id]); setTimeout(() => this.beginEdit(id), 30); }
+    else if (this.editable) { const [w, h] = DEFAULTS.sticky; const id = this.create('sticky', wx - w / 2, wy - h / 2, w, h); this.selection = new Set([id]); this.beginEdit(id); }
   };
 
   private onKey = (e: KeyboardEvent) => {

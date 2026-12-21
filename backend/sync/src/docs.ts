@@ -47,39 +47,28 @@ sub.on('messageBuffer', (chBuf: Buffer, msg: Buffer) => {
 
 const publish = (ch: string, data: Uint8Array) => pub.publish(ch, Buffer.concat([INSTANCE_ID, data]));
 
-/** Load a doc's persisted state: latest compact snapshot, then replay newer updates. */
+/**
+ * Load a doc's persisted state: latest compact snapshot, then replay newer updates.
+ *
+ * Multi-instance safety (no lost edits when instance B opens a board that instance A is editing):
+ *   1. every update is INSERTed into Postgres first and only then PUBLISHed to Redis, and
+ *   2. B subscribes to the Redis channel BEFORE it reads Postgres.
+ * So any edit is either already in B's database read (inserted before the read) or published after
+ * B subscribed (inserted before publish, publish after read, which is after subscribe). Yjs updates
+ * are commutative and idempotent, so applying the same update twice is harmless.
+ */
 async function load(boardId: string): Promise<LiveDoc> {
   const doc = new Y.Doc();
-  const snap = await pool.query(
-    `SELECT state, up_to_update_id FROM board_snapshots WHERE board_id=$1 AND kind='compact' ORDER BY id DESC LIMIT 1`,
-    [boardId],
-  );
-  const upTo = Number(snap.rows[0]?.up_to_update_id ?? 0);
-  if (snap.rows[0]) Y.applyUpdate(doc, new Uint8Array(snap.rows[0].state), 'load');
-  const ups = await pool.query(`SELECT id, update FROM board_updates WHERE board_id=$1 AND id>$2 ORDER BY id`, [boardId, upTo]);
-  doc.transact(() => {
-    for (const r of ups.rows) Y.applyUpdate(doc, new Uint8Array(r.update), 'load');
-  }, 'load');
-
   const awareness = new awarenessProtocol.Awareness(doc);
   awareness.setLocalState(null); // the server itself is not a participant
-  const live: LiveDoc = {
-    id: boardId,
-    doc,
-    awareness,
-    conns: new Set(),
-    updatesSinceSnapshot: ups.rows.length,
-    lastUpdateId: Number(ups.rows.at(-1)?.id ?? upTo),
-    writeChain: Promise.resolve(),
-  };
+  const live: LiveDoc = { id: boardId, doc, awareness, conns: new Set(), updatesSinceSnapshot: 0, lastUpdateId: 0, writeChain: Promise.resolve() };
 
   doc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin === 'load') return;
-    if (origin !== 'redis') publish(`mirro:doc:${boardId}`, update); // fan out to other instances
-    if (origin === 'redis') return; // the originating instance persists it
+    if (origin === 'load' || origin === 'redis') return; // loaded from DB / persisted by the originating instance
     live.writeChain = live.writeChain.then(async () => {
       const r = await pool.query(`INSERT INTO board_updates(board_id, update) VALUES ($1,$2) RETURNING id`, [boardId, Buffer.from(update)]);
-      live.lastUpdateId = Number(r.rows[0].id);
+      live.lastUpdateId = Math.max(live.lastUpdateId, Number(r.rows[0].id));
+      await publish(`mirro:doc:${boardId}`, update); // publish only AFTER it is durable
       if (++live.updatesSinceSnapshot >= COMPACT_AFTER) await compact(live);
     }).catch((e) => console.error('persist failed', e));
   });
@@ -90,7 +79,20 @@ async function load(boardId: string): Promise<LiveDoc> {
 
   byChannel.set(`mirro:doc:${boardId}`, live);
   byChannel.set(`mirro:aware:${boardId}`, live);
-  await sub.subscribe(`mirro:doc:${boardId}`, `mirro:aware:${boardId}`);
+  await sub.subscribe(`mirro:doc:${boardId}`, `mirro:aware:${boardId}`); // subscribe first ...
+
+  const snap = await pool.query( // ... then read the database
+    `SELECT state, up_to_update_id FROM board_snapshots WHERE board_id=$1 AND kind='compact' ORDER BY id DESC LIMIT 1`,
+    [boardId],
+  );
+  const upTo = Number(snap.rows[0]?.up_to_update_id ?? 0);
+  const ups = await pool.query(`SELECT id, update FROM board_updates WHERE board_id=$1 AND id>$2 ORDER BY id`, [boardId, upTo]);
+  doc.transact(() => {
+    if (snap.rows[0]) Y.applyUpdate(doc, new Uint8Array(snap.rows[0].state), 'load');
+    for (const r of ups.rows) Y.applyUpdate(doc, new Uint8Array(r.update), 'load');
+  }, 'load');
+  live.updatesSinceSnapshot = ups.rows.length;
+  live.lastUpdateId = Math.max(live.lastUpdateId, Number(ups.rows.at(-1)?.id ?? upTo));
   return live;
 }
 
@@ -104,14 +106,26 @@ export function getDoc(boardId: string): Promise<LiveDoc> {
   return p;
 }
 
-/** Fold all updates into a single snapshot and drop them. Runs inside writeChain. */
+/**
+ * Fold old updates into a snapshot. Only updates older than SAFE_AGE are deleted: with several
+ * sync instances, a younger update written by ANOTHER instance may not have reached this
+ * instance's doc yet, and deleting it would lose it. The snapshot itself is the full doc state,
+ * so replaying the few remaining newer updates on load is harmless (Yjs updates are idempotent).
+ */
+const SAFE_AGE = '30 seconds';
 export async function compact(live: LiveDoc) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const cut = await client.query(
+      `SELECT max(id) AS id FROM board_updates WHERE board_id=$1 AND id<=$2 AND created_at < now() - interval '${SAFE_AGE}'`,
+      [live.id, live.lastUpdateId],
+    );
+    const upTo = Number(cut.rows[0]?.id ?? 0);
+    if (!upTo) { await client.query('ROLLBACK'); return; }
     const state = Y.encodeStateAsUpdate(live.doc);
-    await client.query(`INSERT INTO board_snapshots(board_id,state,up_to_update_id,kind) VALUES ($1,$2,$3,'compact')`, [live.id, Buffer.from(state), live.lastUpdateId]);
-    await client.query(`DELETE FROM board_updates WHERE board_id=$1 AND id<=$2`, [live.id, live.lastUpdateId]);
+    await client.query(`INSERT INTO board_snapshots(board_id,state,up_to_update_id,kind) VALUES ($1,$2,$3,'compact')`, [live.id, Buffer.from(state), upTo]);
+    await client.query(`DELETE FROM board_updates WHERE board_id=$1 AND id<=$2`, [live.id, upTo]);
     // keep only the two newest compact snapshots
     await client.query(
       `DELETE FROM board_snapshots WHERE board_id=$1 AND kind='compact' AND id NOT IN

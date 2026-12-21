@@ -42,11 +42,20 @@ app.server.on('upgrade', async (req, socket, head) => {
 });
 
 async function onConnection(ws: WebSocket, boardId: string, uid: string, role: Role) {
+  // Attach the message handler BEFORE awaiting the (possibly slow) doc load: the client's first
+  // message (sync step 1) can arrive while we are still loading, and would otherwise be dropped,
+  // leaving that client without the existing board state. Early messages are queued and replayed.
+  const early: ArrayBuffer[] = [];
+  let handle: ((d: ArrayBuffer) => void) | null = null;
+  let closed = false;
+  ws.binaryType = 'arraybuffer';
+  ws.on('message', (d: ArrayBuffer) => (handle ? handle(d) : early.push(d)));
+  ws.on('close', () => { closed = true; });
   const live = await getDoc(boardId);
+  if (closed) return;
   const writable = canEdit(role); // enforced here, on the server, per connection
   live.conns.add(ws);
   const controlled = new Set<number>(); // awareness client ids owned by this socket
-  ws.binaryType = 'arraybuffer';
 
   const send = (buf: Uint8Array) => ws.readyState === WebSocket.OPEN && ws.send(buf);
 
@@ -71,7 +80,7 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
   live.doc.on('update', onDocUpdate);
   live.awareness.on('update', onAwareness);
 
-  ws.on('message', (data: ArrayBuffer) => {
+  handle = (data: ArrayBuffer) => {
     try {
       const dec = decoding.createDecoder(new Uint8Array(data));
       const type = decoding.readVarUint(dec);
@@ -93,7 +102,8 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
     } catch (e) {
       console.error('ws message error', e);
     }
-  });
+  };
+  for (const d of early) handle(d);
 
   ws.on('close', () => {
     live.doc.off('update', onDocUpdate);
