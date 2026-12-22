@@ -14,6 +14,7 @@ import { Engine, type Tool, type Peer } from '../../engine';
 import { startVoice, type VoiceState } from '../../voice';
 import { go } from '../../router';
 import { Notice } from '../../components/Notice';
+import { TEMPLATES, applyTemplate, takeStarter } from '../../templates';
 import { AiPanel } from './AiPanel';
 import { CommentPanel } from './CommentPanel';
 import { ExportPanel } from './ExportPanel';
@@ -26,6 +27,7 @@ import { TopBar } from './TopBar';
 export type PanelName = '' | 'share' | 'history' | 'ai' | 'comments' | 'export';
 
 const floating = { position: 'absolute', zIndex: 12 } as const;
+const canEditRole = (info: any) => !!info && (info.role === 'owner' || info.role === 'editor');
 
 export function BoardPage({ id }: { id: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null); const hostRef = useRef<HTMLDivElement>(null);
@@ -76,6 +78,14 @@ export function BoardPage({ id }: { id: string }) {
   }).catch(() => {});
   useEffect(() => { if (!eng) return; loadComments(); const t = setInterval(loadComments, 3000); return () => clearInterval(t); }, [eng]);
 
+  // a board created from a home-page template gets its content on first open
+  useEffect(() => {
+    if (!eng || status !== 'online' || !canEditRole(info)) return;
+    const chosen = takeStarter(id);
+    const t = TEMPLATES.find((x) => x.id === chosen);
+    if (t && !eng.stats.total) applyTemplate(eng, t);
+  }, [eng, status, info, id]);
+
   if (err) return (
     <Notice>
       <Alert severity="error">{err}</Alert>
@@ -86,7 +96,7 @@ export function BoardPage({ id }: { id: string }) {
     </Notice>
   );
 
-  const canEdit = !!info && (info.role === 'owner' || info.role === 'editor');
+  const canEdit = canEditRole(info);
   const canCommentNow = !!eng && eng.selection.size === 1 && info?.role !== 'viewer';
   const total = eng?.stats.total ?? 0;
   const close = () => setPanel('');

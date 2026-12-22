@@ -20,6 +20,23 @@ export const TEMPLATES: Template[] = [
     ],
   },
   {
+    id: 'brainstorm', name: 'Brainstorm', description: 'A question in the middle, ideas around it',
+    build: (e, x, y) => {
+      const ids = [e.create('ellipse', x + 280, y + 220, 320, 180, { text: 'What problem are we solving?', color: '#e8eaff' })];
+      const spots: [number, number, string][] = [[0, 0, '#fff3a3'], [350, 0, '#c9f0ff'], [700, 0, '#d4f7c5'], [0, 440, '#ffc9de'], [350, 440, '#e4d4ff'], [700, 440, '#fff3a3']];
+      spots.forEach(([dx, dy, color], i) => ids.push(e.create('sticky', x + dx, y + dy, 180, 170, { text: i === 0 ? 'Add your first idea' : '', color })));
+      return ids;
+    },
+  },
+  {
+    id: 'kanban', name: 'Kanban board', description: 'To do / Doing / Done',
+    build: (e, x, y) => [
+      ...col(e, x, y, 360, 640, 'To do', '#c9f0ff', ['Add a task', 'Drag it across as it moves']),
+      ...col(e, x + 400, y, 360, 640, 'Doing', '#fff3a3', ['What is in progress?']),
+      ...col(e, x + 800, y, 360, 640, 'Done', '#d4f7c5', ['Finished work goes here']),
+    ],
+  },
+  {
     id: 'journey', name: 'User journey map', description: 'Five stages with actions, thoughts and pain points',
     build: (e, x, y) => {
       const stages = ['Awareness', 'Consideration', 'Purchase', 'Onboarding', 'Advocacy'];
@@ -45,4 +62,13 @@ export function applyTemplate(e: Engine, t: Template) {
   e.runLocal(() => { ids = t.build(e, at.x, at.y); }); // one transaction = one undo step
   e.setSelection(ids);
   e.fit();
+}
+
+const starterKey = (boardId: string) => `mirro.starter.${boardId}`;
+export const setStarter = (boardId: string, templateId: string) => sessionStorage.setItem(starterKey(boardId), templateId);
+/** Read and forget the template chosen for a new board, so it is inserted only once. */
+export function takeStarter(boardId: string) {
+  const id = sessionStorage.getItem(starterKey(boardId));
+  sessionStorage.removeItem(starterKey(boardId));
+  return id;
 }

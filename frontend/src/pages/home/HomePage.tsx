@@ -19,6 +19,8 @@ import { Bell } from '../../components/Bell';
 import { Logo } from '../../components/Logo';
 import { BoardCard } from './BoardCard';
 import { Members } from './Members';
+import { Starters } from './Starters';
+import { setStarter } from '../../templates';
 
 const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 2, mt: 3 };
 
@@ -42,11 +44,15 @@ export function HomePage() {
 
   const role = wss.find((w) => w.id === ws)?.role;
   const canCreate = role === 'owner' || role === 'editor';
-  const create = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const newBoard = async (templateId?: string, fallback = 'Untitled board') => {
     if (!canCreate) return;
-    try { const b = await api(`/api/workspaces/${ws}/boards`, { body: { name: name.trim() || 'Untitled board' } }); go(`#/b/${b.id}`); } catch (e: any) { setErr(e.message); }
+    try {
+      const b = await api(`/api/workspaces/${ws}/boards`, { body: { name: name.trim() || fallback } });
+      if (templateId) setStarter(b.id, templateId);
+      go(`#/b/${b.id}`);
+    } catch (e: any) { setErr(e.message); }
   };
+  const create = (e: React.FormEvent) => { e.preventDefault(); void newBoard(); };
   const rename = async (b: any) => {
     const next = await promptDialog('Rename board', b.name);
     if (next === null || next === b.name) return;
@@ -67,9 +73,12 @@ export function HomePage() {
           <Button color="inherit" variant="outlined" size="small" onClick={() => { setToken(null); location.reload(); }}>Log out</Button>
         </Toolbar>
       </AppBar>
-      <Container maxWidth="md" sx={{ py: 4 }}>
+      <Container maxWidth="lg" sx={{ py: 4 }}>
         {mail && me && !me.email_verified && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={resend}>Send again</Button>}>Please confirm your email: we sent a link to {me.email}.</Alert>}
-        <Typography variant="h4" component="h1">Your boards</Typography>
+        <Typography variant="h4" component="h1">{me ? `Welcome, ${me.name.split(' ')[0]}` : 'Welcome'}</Typography>
+        <Typography sx={{ color: 'text.secondary', mt: 0.5 }}>Plan, sketch and decide together, live. Start from a template or a blank board.</Typography>
+        {canCreate && <Starters onPick={newBoard} />}
+        <Typography variant="h6" component="h2" sx={{ mt: 4 }}>Your boards</Typography>
         <Stack component="form" onSubmit={create} direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 2 }}>
           <TextField select value={wss.length ? ws : ''} onChange={(e) => setWs(e.target.value)} sx={{ minWidth: 220 }} slotProps={{ htmlInput: { 'aria-label': 'Workspace' } }}>
             {wss.map((w) => <MenuItem key={w.id} value={w.id}>{w.name} ({w.role})</MenuItem>)}
