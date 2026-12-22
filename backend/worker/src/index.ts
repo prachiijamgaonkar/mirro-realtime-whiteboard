@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { config, pool } from '@mirro/shared';
-import { clusterNotes, drawDiagram, summarizeBoard, critiqueDesign, usingMock } from './llm.ts';
+import { clusterNotes, drawDiagram, summarizeBoard, critiqueDesign, usingMock, providerName } from './llm.ts';
 import { clusterOps, diagramOps, summaryOps, type Obj } from './layout.ts';
 
 const H = { 'x-internal-key': config.internalKey, 'content-type': 'application/json' };
@@ -90,5 +90,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!r.ok) await pool.query(`UPDATE ai_jobs SET status='ready', applied_by=NULL WHERE id=$1`, [j.id]); // retry next tick
     }
   }, 5000);
-  console.log(`ai worker running (${usingMock() ? 'offline heuristic mode: no ANTHROPIC_API_KEY' : 'model ' + (process.env.AI_MODEL ?? 'claude-sonnet-5-5')})`);
+  console.log(`ai worker running (${providerName()})`);
 }

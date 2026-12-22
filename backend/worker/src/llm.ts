@@ -2,11 +2,55 @@ import type { Diagram, Theme } from './layout.ts';
 import { mockCluster, mockDiagram, mockSummary, mockCritique } from './mock.ts';
 
 const KEY = () => process.env.ANTHROPIC_API_KEY;
-const MODEL = () => process.env.AI_MODEL ?? 'claude-sonnet-5-5';
-export const usingMock = () => !KEY();
+const MODEL = () => process.env.AI_MODEL || 'claude-sonnet-5-5';
+const GEMINI_KEY = () => process.env.GEMINI_API_KEY;
+// lite first: ~1 s per answer vs 7-20 s for the full flash model when measured, which matters for a live board
+const GEMINI_MODELS = () => [...new Set([process.env.GEMINI_MODEL || 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-flash-latest'])];
+export const usingMock = () => !KEY() && !GEMINI_KEY();
+export const providerName = () => (KEY() ? `Claude (${MODEL()})` : GEMINI_KEY() ? `Gemini (${GEMINI_MODELS()[0]})` : 'offline heuristic mode: no model API key');
 
-/** Call Claude and force a structured answer through a single tool. */
-async function callTool<T>(system: string, user: string, tool: { name: string; description: string; input_schema: object }): Promise<T> {
+type Tool = { name: string; description: string; input_schema: object };
+
+/**
+ * Same idea as the Claude path: force the model to answer through one declared function.
+ * Free-tier keys hit rate limits and busy models, so try the next model on 429, 5xx or a timeout.
+ */
+async function callGemini<T>(system: string, user: string, tool: Tool): Promise<T> {
+  let failure = '';
+  for (const model of GEMINI_MODELS()) {
+    let r: Response;
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_KEY()! },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: user }] }],
+        tools: [{ functionDeclarations: [{ name: tool.name, description: tool.description, parameters: tool.input_schema }] }],
+        toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [tool.name] } },
+      }),
+      signal: AbortSignal.timeout(25_000),
+      });
+    } catch (e: any) {
+      failure = `model API unreachable: ${e.message}`;
+      continue;
+    }
+    if (r.ok) {
+      const data: any = await r.json();
+      const call = data.candidates?.[0]?.content?.parts?.find((p: any) => p.functionCall)?.functionCall;
+      if (call) return call.args as T;
+      failure = 'model returned no structured result';
+    } else {
+      failure = `model API ${r.status}: ${(await r.text()).slice(0, 200)}`;
+      if (r.status !== 429 && r.status < 500) break; // bad key or bad request: retrying will not help
+    }
+  }
+  throw new Error(failure);
+}
+
+/** Ask the configured model for a structured answer through a single forced tool. */
+async function callTool<T>(system: string, user: string, tool: Tool): Promise<T> {
+  if (!KEY()) return callGemini<T>(system, user, tool);
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': KEY()!, 'anthropic-version': '2023-06-01' },

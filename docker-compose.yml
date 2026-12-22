@@ -11,6 +11,8 @@ x-backend: &backend
     ENABLE_EVAL: ${ENABLE_EVAL:-0}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     AI_MODEL: ${AI_MODEL:-claude-sonnet-5-5}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GEMINI_MODEL: ${GEMINI_MODEL:-}
     SYNC_INTERNAL_URL: http://sync1:4001
   depends_on: &deps
     postgres: { condition: service_healthy }

@@ -45,9 +45,12 @@ if [ ! -f "$ENVF" ]; then
     echo "ANTHROPIC_API_KEY="; } > "$ENVF"
   chmod 600 "$ENVF"
 fi
-if ! grep -q '^ANTHROPIC_API_KEY=.\+' "$ENVF"; then
-  read -r -s -p "Anthropic API key (Enter to skip; AI runs in offline heuristic mode without it): " KEY || true; echo
-  [ -n "${KEY:-}" ] && sed -i "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=${KEY}|" "$ENVF"
+if ! grep -qE '^(ANTHROPIC|GEMINI)_API_KEY=.+' "$ENVF"; then
+  read -r -s -p "Model API key, Anthropic or Gemini (Enter to skip; AI runs in offline heuristic mode without it): " KEY || true; echo
+  if [ -n "${KEY:-}" ]; then
+    case "$KEY" in sk-ant-*) NAME=ANTHROPIC_API_KEY ;; *) NAME=GEMINI_API_KEY ;; esac
+    sed -i "/^${NAME}=/d" "$ENVF"; echo "${NAME}=${KEY}" >> "$ENVF"
+  fi
 fi
 
 PROFILE=()

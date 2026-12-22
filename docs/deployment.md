@@ -32,7 +32,7 @@ sudo bash /opt/mirro/deploy/setup-server.sh 203-0-113-9.nip.io
 ```
 
 The script: installs Docker from Ubuntu's packages, creates `deploy/prod.env` with random secrets
-(mode 600), asks for your Anthropic key (press Enter to skip; type it at the prompt, never paste it into
+(mode 600), asks for a model key, Anthropic or Gemini (press Enter to skip; type it at the prompt, never paste it into
 chat or commit it), builds and starts everything, then checks `/health` and the eval hook.
 Re-running it keeps existing secrets.
 

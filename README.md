@@ -38,13 +38,14 @@ npm run migrate
 npm run dev:all               # api :4000, sync :4001, worker, web :5173
 ```
 
-Open http://localhost:5173. Without `ANTHROPIC_API_KEY` the AI worker runs an offline keyword heuristic
+Open http://localhost:5173. The AI worker uses Claude (`ANTHROPIC_API_KEY`), or else Gemini (`GEMINI_API_KEY`, free tier).
+With neither key it runs an offline keyword heuristic
 (it says so in the progress message); set the key in `.env` to use the real model.
 
 ## Run the full stack with Docker (what production runs)
 
 ```bash
-cp deploy/prod.env.example deploy/prod.env     # set JWT_SECRET, INTERNAL_KEY, POSTGRES_PASSWORD, ANTHROPIC_API_KEY
+cp deploy/prod.env.example deploy/prod.env     # set JWT_SECRET, INTERNAL_KEY, POSTGRES_PASSWORD, and a model key
 docker compose --env-file deploy/prod.env up -d --build
 ```
 

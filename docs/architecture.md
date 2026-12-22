@@ -1,7 +1,7 @@
 # Architecture
 
 ```
- Browser (React canvas)                              AI provider (Claude API)
+ Browser (React canvas)                              AI provider (Claude or Gemini)
    │  HTTPS                                                    ▲
    ▼                                                           │
  nginx ──► static frontend                                     │
