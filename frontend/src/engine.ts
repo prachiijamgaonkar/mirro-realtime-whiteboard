@@ -161,6 +161,26 @@ export class Engine {
     this.selection.clear();
   }
   deleteSelection() { if (this.selection.size) this.remove([...this.selection]); }
+  /** Recolour every selected shape or note as one undo step. */
+  recolor(color: string) {
+    this.runLocal(() => { for (const o of this.selected()) if (o.type === 'sticky' || o.type === 'rect' || o.type === 'ellipse') this.set(o.id, { color }); });
+  }
+  /** Copy the selection slightly offset; connectors are copied when both of their ends are. */
+  duplicateSelection() {
+    const sel = this.selected();
+    const copies = new Map<string, string>();
+    this.runLocal(() => {
+      for (const { id, type, x, y, w, h, z, parent, ...rest } of sel) {
+        if (type === 'connector') continue;
+        copies.set(id, this.create(type, x + 24, y + 24, w, h, rest));
+      }
+      for (const o of this.all().filter((c) => c.type === 'connector')) {
+        const from = copies.get(o.from!), to = copies.get(o.to!);
+        if (from && to) this.create('connector', 0, 0, 0, 0, { from, to, text: o.text });
+      }
+    });
+    if (copies.size) this.setSelection([...copies.values()]);
+  }
   undoOp() { this.undo.stopCapturing(); this.undo.undo(); }
   redoOp() { this.undo.stopCapturing(); this.undo.redo(); }
   setSelection(ids: string[]) { this.selection = new Set(ids); this.invalidate(); this.onChange(); }
@@ -427,6 +447,7 @@ export class Engine {
     if (e.code === 'Space') { this.spaceDown = true; e.preventDefault(); }
     else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? this.redoOp() : this.undoOp(); }
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redoOp(); }
+    else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); this.duplicateSelection(); }
     else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); this.setSelection(this.all().map((o) => o.id)); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelection(); }
     else if (e.key === 'Escape') { this.setSelection([]); this.setTool('select'); }

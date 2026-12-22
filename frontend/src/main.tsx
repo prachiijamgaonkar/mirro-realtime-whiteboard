@@ -5,6 +5,7 @@ import { Engine, type Tool, type Peer } from './engine';
 import { exportPNG, exportSVG, exportPDF } from './export';
 import { TEMPLATES, applyTemplate } from './templates';
 import { startVoice, voiceSupported, type VoiceState } from './voice';
+import { Icon, Logo, type IconName } from './icons';
 import './styles.css';
 
 const useHash = () => useSyncExternalStore((cb) => { addEventListener('hashchange', cb); return () => removeEventListener('hashchange', cb); }, () => location.hash || '#/');
@@ -25,15 +26,33 @@ function Auth() {
     } catch (e: any) { setErr(e.message); }
   };
   return (
-    <form className="auth" onSubmit={submit}>
-      <h1>Mirro</h1><p className="muted">Realtime collaborative whiteboard with an AI facilitator</p>
-      {mode === 'signup' && <input placeholder="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}
-      <input placeholder="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-      <input placeholder="Password (6+ chars)" type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
-      {err && <div className="err">{err}</div>}
-      <div className="row"><button className="btn">{mode === 'login' ? 'Log in' : 'Create account'}</button>
-        <button type="button" className="btn ghost" onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? 'Need an account?' : 'Have an account?'}</button></div>
-    </form>
+    <div className="auth-page">
+      <aside className="auth-hero">
+        <div className="brand"><Logo /> Mirro</div>
+        <div>
+          <h2>Think together on one endless canvas.</h2>
+          <ul>
+            <li>Live editing with everyone's cursor</li>
+            <li>Works offline and merges when you reconnect</li>
+            <li>AI that groups notes, draws diagrams and summarises</li>
+          </ul>
+        </div>
+        <span />
+      </aside>
+      <main className="auth-side">
+        <form className="auth" onSubmit={submit}>
+          <Logo size={40} />
+          <h1>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
+          <p className="muted">{mode === 'login' ? 'Log in to open your boards.' : 'It takes a few seconds.'}</p>
+          {mode === 'signup' && <input placeholder="Name" autoComplete="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}
+          <input placeholder="Email" type="email" autoComplete="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+          <input placeholder="Password (6+ chars)" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+          {err && <div className="err">{err}</div>}
+          <button className="btn">{mode === 'login' ? 'Log in' : 'Create account'}</button>
+          <button type="button" className="link" onClick={() => { setErr(''); setMode(mode === 'login' ? 'signup' : 'login'); }}>{mode === 'login' ? 'Need an account?' : 'Have an account?'}</button>
+        </form>
+      </main>
+    </div>
   );
 }
 
@@ -54,18 +73,30 @@ function Home() {
     try { const b = await api(`/api/workspaces/${ws}/boards`, { body: { name: name.trim() || 'Untitled board' } }); go(`#/b/${b.id}`); } catch (e: any) { setErr(e.message); }
   };
   return (
-    <div className="home">
-      <div className="row" style={{ justifyContent: 'space-between' }}><h1>Your boards</h1>
-        <div className="row"><span className="muted">{me?.name}</span><Bell onOpen={(bid) => go(`#/b/${bid}`)} /><button className="btn ghost sm" onClick={() => { setToken(null); location.reload(); }}>Log out</button></div></div>
-      <div className="row"><select value={ws} onChange={(e) => setWs(e.target.value)}>{wss.map((w) => <option key={w.id} value={w.id}>{w.name} ({w.role})</option>)}</select>
-        <button className="btn ghost" onClick={() => setShowMembers(!showMembers)}>Members</button></div>
-      <div className="row"><input placeholder="New board name" value={name} onChange={(e) => setName(e.target.value)} disabled={!canCreate} style={{ flex: 1 }} /><button className="btn" onClick={create} disabled={!canCreate}>Create board</button></div>
-      {role && !canCreate && <p className="muted">You are a {role} in this workspace. Only owners and editors can create boards.</p>}
-      {err && <div className="err">{err}</div>}
-      {showMembers && ws && <Members ws={ws} isOwner={role === 'owner'} onCreated={(id) => loadWorkspaces(id)} />}
-      <div className="cards">{boards.map((b) => <div key={b.id} className="card" onClick={() => go(`#/b/${b.id}`)}><b>{b.name}</b><div className="muted">{new Date(b.created_at).toLocaleDateString()}</div></div>)}</div>
-      {!boards.length && <p className="muted">No boards yet.{canCreate ? ' Create one to get started.' : ''}</p>}
-    </div>
+    <>
+      <header className="appbar">
+        <div className="brand"><Logo size={28} /> Mirro</div>
+        <div className="row"><Bell onOpen={(bid) => go(`#/b/${bid}`)} /><span className="muted">{me?.name}</span><button className="btn ghost sm" onClick={() => { setToken(null); location.reload(); }}>Log out</button></div>
+      </header>
+      <div className="home">
+        <h1>Your boards</h1>
+        <div className="toolbar-row">
+          <select value={ws} onChange={(e) => setWs(e.target.value)} aria-label="Workspace">{wss.map((w) => <option key={w.id} value={w.id}>{w.name} ({w.role})</option>)}</select>
+          <button className="btn ghost" onClick={() => setShowMembers(!showMembers)}><Icon name="users" size={17} /> Members</button>
+          <input placeholder="New board name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && canCreate && create()} disabled={!canCreate} />
+          <button className="btn" onClick={create} disabled={!canCreate}><Icon name="plus" size={17} /> Create board</button>
+        </div>
+        {role && !canCreate && <p className="muted">You are a {role} in this workspace. Only owners and editors can create boards.</p>}
+        {err && <div className="err">{err}</div>}
+        {showMembers && ws && <Members ws={ws} isOwner={role === 'owner'} onCreated={(id) => loadWorkspaces(id)} />}
+        <div className="cards">{boards.map((b) => (
+          <button key={b.id} className="card" onClick={() => go(`#/b/${b.id}`)}>
+            <span className="thumb"><i /><i /><i /></span>
+            <span className="card-body"><b>{b.name}</b><span className="muted">{new Date(b.created_at).toLocaleDateString()}</span></span>
+          </button>))}</div>
+        {!boards.length && <div className="empty">No boards yet.{canCreate ? ' Name one above and press Create board.' : ''}</div>}
+      </div>
+    </>
   );
 }
 
@@ -108,10 +139,29 @@ function Members({ ws, isOwner, onCreated }: { ws: string; isOwner: boolean; onC
 function Join({ token }: { token: string }) {
   const [err, setErr] = useState('');
   useEffect(() => { api(`/api/share/${token}/join`, { method: 'POST', body: {} }).then((r) => go(`#/b/${r.board_id}`)).catch((e) => setErr(e.message)); }, []);
-  return <div className="auth">{err ? <><div className="err">{err}</div><button className="btn" onClick={() => go('#/')}>Go to your boards</button></> : 'Joining board…'}</div>;
+  return <div className="notice">{err ? <><div className="err">{err}</div><button className="btn" onClick={() => go('#/')}>Go to your boards</button></> : 'Joining board…'}</div>;
 }
 
-const TOOLS: [Tool, string, string][] = [['select', '↖', 'Select (V)'], ['hand', '✋', 'Pan (H / hold Space)'], ['sticky', '🗒', 'Sticky note (S)'], ['rect', '▭', 'Rectangle (R)'], ['ellipse', '◯', 'Ellipse (O)'], ['text', 'T', 'Text (T)'], ['connector', '⤳', 'Connector (C)'], ['frame', '▢', 'Frame (F)']];
+const TOOLS: [Tool & IconName, string][] = [['select', 'Select (V)'], ['hand', 'Pan (H / hold Space)'], ['sticky', 'Sticky note (S)'], ['rect', 'Rectangle (R)'], ['ellipse', 'Ellipse (O)'], ['text', 'Text (T)'], ['connector', 'Connector (C)'], ['frame', 'Frame (F)']];
+const NOTE_COLORS = ['#fff3a3', '#ffc9de', '#c9f0ff', '#d4f7c5', '#ffd9a8', '#e4d4ff'];
+const SHAPE_COLORS = ['#ffffff', '#fee2e2', '#fef3c7', '#dcfce7', '#dbeafe', '#ede9fe'];
+
+/** Actions for whatever is selected: colour, edit, duplicate, delete. */
+function SelectionBar({ eng }: { eng: Engine }) {
+  const sel = eng.selected();
+  if (!sel.length) return null;
+  const notes = sel.some((o) => o.type === 'sticky'), shapes = sel.some((o) => o.type === 'rect' || o.type === 'ellipse');
+  const colors = notes ? NOTE_COLORS : shapes ? SHAPE_COLORS : [];
+  return (
+    <div className="pill selection-bar">
+      {colors.map((c) => <button key={c} className="swatch" style={{ background: c }} title="Change colour" aria-label={`Colour ${c}`} onClick={() => eng.recolor(c)} />)}
+      {colors.length > 0 && <span className="sep" />}
+      {sel.length === 1 && sel[0].type !== 'connector' && <button className="btn ghost icon" title="Edit text (double-click)" onClick={() => eng.beginEdit(sel[0].id)}><Icon name="edit" size={18} /></button>}
+      <button className="btn ghost icon" title="Duplicate (Ctrl+D)" onClick={() => eng.duplicateSelection()}><Icon name="copy" size={18} /></button>
+      <button className="btn ghost icon" title="Delete (Del)" onClick={() => { eng.deleteSelection(); eng.setSelection([]); }}><Icon name="trash" size={18} /></button>
+    </div>
+  );
+}
 
 function BoardPage({ id }: { id: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null); const hostRef = useRef<HTMLDivElement>(null);
@@ -161,35 +211,47 @@ function BoardPage({ id }: { id: string }) {
   }).catch(() => {});
   useEffect(() => { if (!eng) return; loadComments(); const t = setInterval(loadComments, 3000); return () => clearInterval(t); }, [eng]);
 
-  if (err) return <div className="auth"><div className="err">{err}</div><button className="btn" onClick={() => go('#/')}>Back</button></div>;
+  if (err) return <div className="notice"><div className="err">{err}</div><button className="btn" onClick={() => go('#/')}>Back</button></div>;
   const canEdit = info && (info.role === 'owner' || info.role === 'editor');
   return (
     <div className="board">
       <div className="canvas-host" ref={hostRef}><canvas ref={canvasRef} /></div>
       <div className="top">
-        <div className="pill"><button className="btn ghost sm" onClick={() => go('#/')}>←</button><b>{info?.board.name ?? '…'}</b>{info && <span className="badge">{info.role}</span>}
-          <span title={status}><span className="dot" style={{ background: status === 'online' ? '#10b981' : status === 'connecting' ? '#f59e0b' : '#ef4444' }} /> {status}</span></div>
         <div className="pill">
-          <div className="row" style={{ marginRight: 6 }}>{peers.slice(0, 6).map((p) => <div key={p.clientId} className="avatar" style={{ background: p.color }} title={p.name}>{p.name[0]?.toUpperCase()}</div>)}</div>
+          <button className="btn ghost icon" title="Back to your boards" onClick={() => go('#/')}><Icon name="back" /></button>
+          <b className="title">{info?.board.name ?? '…'}</b>{info && <span className="badge">{info.role}</span>}
+          <span className="status" title={status}><span className="dot" style={{ background: status === 'online' ? '#10b981' : status === 'connecting' ? '#f59e0b' : '#ef4444' }} /><span className="text">{status}</span></span>
+        </div>
+        <div className="pill">
+          {peers.length > 0 && <div className="row" style={{ paddingLeft: 8 }}>{peers.slice(0, 6).map((p) => <div key={p.clientId} className="avatar" style={{ background: p.color }} title={p.name}>{p.name[0]?.toUpperCase()}</div>)}</div>}
           <Bell onOpen={(bid, oid) => { if (bid === id && oid) { eng?.setSelection([oid]); setCommentObj(oid); setPanel('comments'); } else if (bid !== id) go(`#/b/${bid}`); }} />
-          <button className="btn sm" style={{ background: '#7c3aed' }} onClick={() => setPanel(panel === 'ai' ? '' : 'ai')}>✨ AI</button>
-          <button className="btn ghost sm" onClick={() => setPanel(panel === 'export' ? '' : 'export')}>Export</button>
-          <button className="btn ghost sm" onClick={() => setPanel(panel === 'history' ? '' : 'history')}>History</button>
-          {info?.role === 'owner' && <button className="btn sm" onClick={() => setPanel(panel === 'share' ? '' : 'share')}>Share</button>}
+          <button className="btn sm ai" onClick={() => setPanel(panel === 'ai' ? '' : 'ai')}><Icon name="sparkle" size={15} /> AI</button>
+          <button className="btn ghost sm" title="Export and templates" onClick={() => setPanel(panel === 'export' ? '' : 'export')}><Icon name="download" size={15} /><span className="label">Export</span></button>
+          <button className="btn ghost sm" title="Version history" onClick={() => setPanel(panel === 'history' ? '' : 'history')}><Icon name="history" size={15} /><span className="label">History</span></button>
+          {info?.role === 'owner' && <button className="btn sm" title="Share" onClick={() => setPanel(panel === 'share' ? '' : 'share')}><Icon name="share" size={15} /><span className="label">Share</span></button>}
         </div>
       </div>
       <div className="tools">
-        {TOOLS.map(([t, ic, title]) => <button key={t} title={title} className={tool === t ? 'on' : ''} disabled={!canEdit && t !== 'select' && t !== 'hand'} onClick={() => eng?.setTool(t)}>{ic}</button>)}
-        <hr style={{ width: '100%', border: 0, borderTop: '1px solid #eee' }} />
-        <button title={voice.state === 'listening' ? 'Stop voice notes' : 'Voice to sticky notes: each phrase becomes a note'} className={voice.state === 'listening' ? 'on' : ''} disabled={!canEdit} onClick={toggleVoice}>🎤</button>
-        <button title="Comment on selected object" disabled={!eng || eng.selection.size !== 1 || info?.role === 'viewer'} onClick={() => { const sid = [...eng!.selection][0]; if (sid) { setCommentObj(sid); setPanel('comments'); } }}>💬</button>
-        <button title="Undo (Ctrl+Z)" disabled={!canEdit} onClick={() => eng?.undoOp()}>↶</button>
-        <button title="Redo (Ctrl+Shift+Z)" disabled={!canEdit} onClick={() => eng?.redoOp()}>↷</button>
+        {TOOLS.map(([t, title]) => <button key={t} title={title} aria-label={title} className={tool === t ? 'on' : ''} disabled={!canEdit && t !== 'select' && t !== 'hand'} onClick={() => eng?.setTool(t)}><Icon name={t} /></button>)}
+        <hr />
+        <button title={voice.state === 'listening' ? 'Stop voice notes' : 'Voice to sticky notes: each phrase becomes a note'} aria-label="Voice notes" className={voice.state === 'listening' ? 'on' : ''} disabled={!canEdit} onClick={toggleVoice}><Icon name="mic" /></button>
+        <button title="Comment on selected object" aria-label="Comment" disabled={!eng || eng.selection.size !== 1 || info?.role === 'viewer'} onClick={() => { const sid = [...eng!.selection][0]; if (sid) { setCommentObj(sid); setPanel('comments'); } }}><Icon name="comment" /></button>
+        <button title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!canEdit} onClick={() => eng?.undoOp()}><Icon name="undo" /></button>
+        <button title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled={!canEdit} onClick={() => eng?.redoOp()}><Icon name="redo" /></button>
       </div>
-      <div className="bottom pill"><button className="btn ghost sm" onClick={() => eng?.zoomBy(1 / 1.25)}>−</button><span style={{ minWidth: 44, textAlign: 'center' }}>{zoom}%</span><button className="btn ghost sm" onClick={() => eng?.zoomBy(1.25)}>+</button><button className="btn ghost sm" onClick={() => eng?.fit()}>Fit</button>
-        <span className="muted">{eng?.stats.total ?? 0} objects</span></div>
-      {voice.state === 'listening' && <div className="pill" style={{ position: 'absolute', bottom: 70, left: 10, zIndex: 12, background: '#fef2f2' }}><span className="dot" style={{ background: '#ef4444' }} /> Listening… each phrase becomes a sticky note</div>}
-      {voice.state === 'error' && <div className="pill err" style={{ position: 'absolute', bottom: 70, left: 10, zIndex: 12 }}>{voice.msg} <button className="btn ghost sm" onClick={() => setVoice({ state: 'idle' })}>✕</button></div>}
+      <div className="bottom pill">
+        <button className="btn ghost icon" title="Zoom out" onClick={() => eng?.zoomBy(1 / 1.25)}><Icon name="minus" size={16} /></button><span className="zoom">{zoom}%</span>
+        <button className="btn ghost icon" title="Zoom in" onClick={() => eng?.zoomBy(1.25)}><Icon name="plus" size={16} /></button><button className="btn ghost sm" onClick={() => eng?.fit()}>Fit</button>
+        <span className="muted">{eng?.stats.total ?? 0} {eng?.stats.total === 1 ? 'object' : 'objects'}</span>
+      </div>
+      {eng && canEdit && <SelectionBar eng={eng} />}
+      {eng && status === 'online' && eng.stats.total === 0 && <div className="hint">
+        <b>{canEdit ? 'Your board is empty' : 'Nothing here yet'}</b>
+        {canEdit && <span>Double-click anywhere to add a note, press <kbd>S</kbd> <kbd>R</kbd> <kbd>O</kbd> <kbd>T</kbd> to draw,<br />or ask the AI to draw a diagram.</span>}
+      </div>}
+      {voice.state === 'listening' && <div className="pill voice"><span className="dot" style={{ background: '#ef4444' }} /> Listening… each phrase becomes a sticky note</div>}
+      {voice.state === 'error' && <div className="pill voice err">{voice.msg} <button className="btn ghost icon" onClick={() => setVoice({ state: 'idle' })}><Icon name="close" size={14} /></button></div>}
+      {panel && <button className="panel-close" title="Close panel" aria-label="Close panel" onClick={() => setPanel('')}><Icon name="close" size={16} /></button>}
       {panel === 'comments' && <CommentPanel id={id} objectId={commentObj} eng={eng} comments={comments} members={members} me={me} role={info?.role} reload={loadComments} onPick={setCommentObj} />}
       {panel === 'export' && eng && (
         <div className="panel" style={{ width: 300 }}>
@@ -243,7 +305,7 @@ function AiPanel({ id, eng, canEdit, canComment, onCommentsChanged }: { id: stri
   const busy = !!job;
   return (
     <div className="panel" style={{ width: 340 }}>
-      <h3>✨ AI facilitator</h3>
+      <h3>AI facilitator</h3>
       {!canEdit && <p className="muted">You need editor access to run AI edits.</p>}
       <div className="item" style={{ display: 'block' }}>
         <b>Cluster selected notes</b><div className="muted">{nSel} sticky note{nSel === 1 ? '' : 's'} selected</div>
@@ -263,7 +325,7 @@ function AiPanel({ id, eng, canEdit, canComment, onCommentsChanged }: { id: stri
         <button className="btn sm" style={{ marginTop: 6 }} disabled={!canComment || busy} onClick={() => run('critique')}>Review design</button>
       </div>
       {job && <div style={{ marginTop: 10 }}>
-        <div style={{ height: 8, background: '#eee', borderRadius: 4, overflow: 'hidden' }}><div style={{ height: '100%', width: `${job.progress}%`, background: '#7c3aed', transition: 'width .3s' }} /></div>
+        <div className="progress"><div style={{ width: `${job.progress}%` }} /></div>
         <div className="muted" style={{ marginTop: 4 }}>{job.message}</div></div>}
       {err && <div className="err">{err}</div>}
       <h3 style={{ marginTop: 14 }}>Recent AI edits</h3>
@@ -286,8 +348,8 @@ function Bell({ onOpen }: { onOpen: (boardId: string, objectId?: string) => void
   const readAll = async () => { await api('/api/notifications/read', { body: {} }); load(); };
   return (
     <div style={{ position: 'relative' }}>
-      <button className="btn ghost sm" onClick={() => setOpen(!open)} title="Notifications">🔔{unread > 0 && <b style={{ color: '#dc2626', marginLeft: 3 }}>{unread}</b>}</button>
-      {open && <div className="panel" style={{ top: 36, right: 0, width: 320 }}>
+      <button className="btn ghost sm" onClick={() => setOpen(!open)} title="Notifications" aria-label="Notifications"><Icon name="bell" size={16} />{unread > 0 && <b style={{ color: '#dc2626' }}>{unread}</b>}</button>
+      {open && <div className="panel" style={{ top: 40, right: 0, width: 320, textAlign: 'left' }}>
         <div className="row" style={{ justifyContent: 'space-between' }}><h3>Notifications</h3>{unread > 0 && <button className="btn ghost sm" onClick={readAll}>Mark all read</button>}</div>
         {list.map((n) => (
           <div key={n.id} className="item" style={{ cursor: 'pointer', background: n.read ? 'transparent' : '#f3f0ff' }} onClick={() => click(n)}>
@@ -334,8 +396,8 @@ function CommentPanel({ id, objectId, eng, comments, members, me, role, reload, 
   );
   return (
     <div className="panel" style={{ width: 340 }}>
-      <h3>💬 Comments</h3>
-      {!objectId && <p className="muted">Select an object and press 💬, or click a comment badge on the canvas.</p>}
+      <h3>Comments</h3>
+      {!objectId && <p className="muted">Select an object and press the comment button, or click a comment badge on the canvas.</p>}
       {objectId && <div className="muted">On: <b>{obj ? (obj.text || obj.type).slice(0, 40) : 'deleted object'}</b></div>}
       {roots.map((r: any) => <div key={r.id}>{row(r)}{mine.filter((c: any) => c.parent_id === r.id).map((c: any) => row(c, true))}</div>)}
       {objectId && !roots.length && <p className="muted">No comments yet.</p>}
