@@ -127,3 +127,5 @@ Measured at 2,000 objects: ~0.3–5 ms per frame, ~0.6 ms while panning at 100%.
 **Errors:** every HTTP error is `{ "error": "message" }` (`shared/src/errors.ts`); unexpected ones are logged on the server
 and replaced by a generic message. In the browser, `api()` turns every failure into a readable `Error`; form
 mistakes show under the form, other failures and successes are toasts, destructive actions ask first (`ui.tsx`).
+
+**Limits:** 10 failed logins per email per 15 minutes, and 10 AI requests per user per minute (`AI_PER_MINUTE`), counted in Redis.

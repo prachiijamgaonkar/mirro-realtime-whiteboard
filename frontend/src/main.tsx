@@ -6,7 +6,7 @@ import { exportPNG, exportSVG, exportPDF } from './export';
 import { TEMPLATES, applyTemplate } from './templates';
 import { startVoice, voiceSupported, type VoiceState } from './voice';
 import { Icon, Logo, type IconName } from './icons';
-import { toast, confirmDialog, UiHost, ErrorBoundary } from './ui';
+import { toast, confirmDialog, promptDialog, UiHost, ErrorBoundary } from './ui';
 import './styles.css';
 
 const useHash = () => useSyncExternalStore((cb) => { addEventListener('hashchange', cb); return () => removeEventListener('hashchange', cb); }, () => location.hash || '#/');
@@ -64,6 +64,24 @@ function Home() {
   const [boards, setBoards] = useState<any[]>([]);
   const [name, setName] = useState('');
   const [showMembers, setShowMembers] = useState(false);
+  const [shared, setShared] = useState<any[]>([]);
+  useEffect(() => { api('/api/shared-boards').then((r) => setShared(r.boards)); }, []);
+  const reload = () => api(`/api/workspaces/${ws}/boards`).then((r) => setBoards(r.boards));
+  const rename = async (b: any) => {
+    const next = await promptDialog('Rename board', b.name);
+    if (next === null || next === b.name) return;
+    await api(`/api/boards/${b.id}`, { method: 'PATCH', body: { name: next } }); await reload(); toast.success('Board renamed');
+  };
+  const remove = async (b: any) => {
+    if (!(await confirmDialog('Delete board?', `"${b.name}", its history and its comments will be deleted for everyone. This cannot be undone.`, 'Delete'))) return;
+    await api(`/api/boards/${b.id}`, { method: 'DELETE' }); await reload(); toast.success('Board deleted');
+  };
+  const card = (b: any) => (
+    <button className="card" onClick={() => go(`#/b/${b.id}`)}>
+      <span className="thumb"><i /><i /><i /></span>
+      <span className="card-body"><b>{b.name}</b><span className="muted">{new Date(b.created_at).toLocaleDateString()}</span></span>
+    </button>
+  );
   const [err, setErr] = useState('');
   const loadWorkspaces = (select?: string) => api('/api/workspaces').then((r) => { setWss(r.workspaces); setWs((cur) => select ?? (cur || (r.workspaces[0]?.id ?? ''))); });
   useEffect(() => { api('/api/me').then((r) => setMe(r.user)); loadWorkspaces(); }, []);
@@ -91,11 +109,15 @@ function Home() {
         {err && <div className="err">{err}</div>}
         {showMembers && ws && <Members ws={ws} isOwner={role === 'owner'} onCreated={(id) => loadWorkspaces(id)} />}
         <div className="cards">{boards.map((b) => (
-          <button key={b.id} className="card" onClick={() => go(`#/b/${b.id}`)}>
-            <span className="thumb"><i /><i /><i /></span>
-            <span className="card-body"><b>{b.name}</b><span className="muted">{new Date(b.created_at).toLocaleDateString()}</span></span>
-          </button>))}</div>
+          <div key={b.id} className="card-wrap">
+            {card(b)}
+            <span className="card-actions">
+              {(b.role === 'owner' || b.role === 'editor') && <button className="btn ghost icon" title="Rename board" aria-label={`Rename ${b.name}`} onClick={() => rename(b)}><Icon name="edit" size={15} /></button>}
+              {b.role === 'owner' && <button className="btn ghost icon" title="Delete board" aria-label={`Delete ${b.name}`} onClick={() => remove(b)}><Icon name="trash" size={15} /></button>}
+            </span>
+          </div>))}</div>
         {!boards.length && <div className="empty">No boards yet.{canCreate ? ' Name one above and press Create board.' : ''}</div>}
+        {shared.length > 0 && <><h2>Shared with you</h2><div className="cards">{shared.map((b) => <div key={b.id} className="card-wrap">{card(b)}</div>)}</div></>}
       </div>
     </>
   );
@@ -438,9 +460,20 @@ function SharePanel({ id }: { id: string }) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(link); toast.success('Link copied'); } catch { toast.error('Could not copy. Select the link and copy it.'); }
   };
+  const [guests, setGuests] = useState<any[]>([]);
+  const loadGuests = () => api(`/api/boards/${id}/members`).then((r) => setGuests(r.members.filter((m: any) => m.guest)));
+  useEffect(() => { loadGuests(); }, []);
+  const removeGuest = async (g: any) => {
+    const note = link ? ' The share link is still active, so revoke it too if they should not join again.' : '';
+    if (!(await confirmDialog('Remove from board?', `${g.name} will lose access to this board.${note}`, 'Remove'))) return;
+    await api(`/api/boards/${id}/members/${g.id}`, { method: 'DELETE' }); await loadGuests(); toast.success(`${g.name} was removed`);
+  };
   return <div className="panel"><h3>Share link</h3>
     <div className="row"><select value={role} onChange={(e) => setRole(e.target.value)}><option>viewer</option><option>commenter</option><option>editor</option></select><button className="btn sm" onClick={make}>{link ? 'Regenerate' : 'Create link'}</button></div>
-    {link && <><input readOnly value={link} style={{ width: '100%', marginTop: 8 }} onFocus={(e) => e.target.select()} /><div className="row" style={{ marginTop: 6 }}><button className="btn sm" onClick={copy}>Copy link</button><button className="btn ghost sm" onClick={revoke}>Revoke</button></div></>}</div>;
+    {link && <><input readOnly value={link} style={{ width: '100%', marginTop: 8 }} onFocus={(e) => e.target.select()} /><div className="row" style={{ marginTop: 6 }}><button className="btn sm" onClick={copy}>Copy link</button><button className="btn ghost sm" onClick={revoke}>Revoke</button></div></>}
+    <h3 style={{ marginTop: 16 }}>Joined by link</h3>
+    {guests.map((g) => <div className="item" key={g.id}><span>{g.name}<div className="muted">{g.role}</div></span><button className="btn ghost sm" onClick={() => removeGuest(g)}>Remove</button></div>)}
+    {!guests.length && <p className="muted">Nobody yet.</p>}</div>;
 }
 
 function HistoryPanel({ id, canEdit }: { id: string; canEdit: boolean }) {

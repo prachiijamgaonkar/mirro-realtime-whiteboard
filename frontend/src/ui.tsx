@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 
 /**
@@ -7,7 +7,7 @@ import { Icon } from './icons';
  * Form mistakes are not popups: they show under the form (class "err").
  */
 type Toast = { id: number; kind: 'error' | 'success'; text: string };
-type Ask = { title: string; message: string; confirmLabel: string; resolve: (ok: boolean) => void };
+type Ask = { title: string; message: string; confirmLabel: string; input?: string; resolve: (value: string | null) => void };
 
 let toasts: Toast[] = [];
 let ask: Ask | null = null;
@@ -24,10 +24,36 @@ function push(kind: Toast['kind'], text: string) {
 function dismiss(id: number) { toasts = toasts.filter((t) => t.id !== id); listener(); }
 export const toast = { error: (text: string) => push('error', text), success: (text: string) => push('success', text) };
 
+function open(next: Ask) { ask?.resolve(null); ask = next; listener(); }
 export function confirmDialog(title: string, message: string, confirmLabel = 'Confirm'): Promise<boolean> {
-  return new Promise((resolve) => { ask?.resolve(false); ask = { title, message, confirmLabel, resolve }; listener(); });
+  return new Promise((resolve) => open({ title, message, confirmLabel, resolve: (v) => resolve(v !== null) }));
 }
-function answer(ok: boolean) { ask?.resolve(ok); ask = null; listener(); }
+/** Ask for one line of text; resolves to null when cancelled. */
+export function promptDialog(title: string, initial: string, confirmLabel = 'Save'): Promise<string | null> {
+  return new Promise((resolve) => open({ title, message: '', confirmLabel, input: initial, resolve }));
+}
+function answer(value: string | null) { ask?.resolve(value); ask = null; listener(); }
+
+/** The browser's own modal dialog keeps keyboard focus inside and closes on Escape. */
+function Dialog({ spec }: { spec: Ask }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [text, setText] = useState(spec.input ?? '');
+  const asksText = spec.input !== undefined;
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} className="dialog" aria-label={spec.title} onCancel={(e) => { e.preventDefault(); answer(null); }} onMouseDown={(e) => e.target === ref.current && answer(null)}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!asksText || text.trim()) answer(asksText ? text.trim() : ''); }}>
+        <h3>{spec.title}</h3>
+        {spec.message && <p className="muted">{spec.message}</p>}
+        {asksText && <input autoFocus value={text} maxLength={120} aria-label={spec.title} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} />}
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn ghost" autoFocus={!asksText} onClick={() => answer(null)}>Cancel</button>
+          <button className="btn" disabled={asksText && !text.trim()}>{spec.confirmLabel}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
 
 export function UiHost() {
   const [, render] = useState(0);
@@ -35,10 +61,8 @@ export function UiHost() {
     listener = () => render((n) => n + 1);
     // any failed action that no component handled ends up here
     const onReject = (e: PromiseRejectionEvent) => { e.preventDefault(); toast.error(e.reason?.message || 'Something went wrong'); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && ask) { e.stopPropagation(); answer(false); } };
     addEventListener('unhandledrejection', onReject);
-    addEventListener('keydown', onKey, true);
-    return () => { removeEventListener('unhandledrejection', onReject); removeEventListener('keydown', onKey, true); };
+    return () => removeEventListener('unhandledrejection', onReject);
   }, []);
   return (
     <>
@@ -50,18 +74,7 @@ export function UiHost() {
           </div>
         ))}
       </div>
-      {ask && (
-        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && answer(false)}>
-          <div className="dialog" role="alertdialog" aria-modal="true" aria-label={ask.title}>
-            <h3>{ask.title}</h3>
-            <p className="muted">{ask.message}</p>
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button className="btn ghost" autoFocus onClick={() => answer(false)}>Cancel</button>
-              <button className="btn" onClick={() => answer(true)}>{ask.confirmLabel}</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {ask && <Dialog spec={ask} />}
     </>
   );
 }

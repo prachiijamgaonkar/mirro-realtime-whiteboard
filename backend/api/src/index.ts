@@ -24,6 +24,16 @@ async function auth(req: Req, reply: FastifyReply) {
 }
 const needAuth = { preHandler: auth };
 
+// ---------------------------------------------------------------- limits (counters in Redis, shared by all API instances)
+const limits = new Redis(config.redisUrl);
+const LOGIN_MAX_FAILURES = 10; // per email per 15 minutes (not per IP: behind the proxy everyone shares one)
+const AI_PER_MINUTE = Number(process.env.AI_PER_MINUTE ?? 10); // per user: protects the model quota
+async function bump(key: string, seconds: number) {
+  const n = await limits.incr(key);
+  if (n === 1) await limits.expire(key, seconds);
+  return n;
+}
+
 // ---------------------------------------------------------------- auth
 app.post('/api/auth/signup', async (req: any, reply) => {
   const { email, name, password } = req.body ?? {};
@@ -41,8 +51,14 @@ app.post('/api/auth/signup', async (req: any, reply) => {
 
 app.post('/api/auth/login', async (req: any, reply) => {
   const { email, password } = req.body ?? {};
+  const key = `rl:login:${String(email ?? '').toLowerCase()}`;
+  if (Number(await limits.get(key)) >= LOGIN_MAX_FAILURES) return reply.code(429).send({ error: 'too many failed attempts, try again in 15 minutes' });
   const { rows } = await pool.query('SELECT * FROM users WHERE email=$1', [String(email ?? '').toLowerCase()]);
-  if (!rows[0] || !(await bcrypt.compare(password ?? '', rows[0].password_hash))) return reply.code(401).send({ error: 'invalid credentials' });
+  if (!rows[0] || !(await bcrypt.compare(password ?? '', rows[0].password_hash))) {
+    await bump(key, 900);
+    return reply.code(401).send({ error: 'invalid credentials' });
+  }
+  await limits.del(key);
   return { token: signToken(rows[0].id), user: { id: rows[0].id, email: rows[0].email, name: rows[0].name } };
 });
 
@@ -108,7 +124,13 @@ app.post('/api/workspaces/:id/members', needAuth, async (req: any, reply) => {
 app.get('/api/workspaces/:id/boards', needAuth, async (req: any, reply) => {
   const m = await pool.query('SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [req.params.id, req.uid]);
   if (!m.rowCount) return reply.code(403).send({ error: 'forbidden' });
-  const { rows } = await pool.query('SELECT id,name,created_at FROM boards WHERE workspace_id=$1 ORDER BY created_at DESC', [req.params.id]);
+  const { rows } = await pool.query(
+    `SELECT b.id,b.name,b.created_at,COALESCE(bm.role,wm.role) role FROM boards b
+       JOIN workspace_members wm ON wm.workspace_id=b.workspace_id AND wm.user_id=$2
+       LEFT JOIN board_members bm ON bm.board_id=b.id AND bm.user_id=$2
+      WHERE b.workspace_id=$1 ORDER BY b.created_at DESC`,
+    [req.params.id, req.uid],
+  );
   return { boards: rows };
 });
 
@@ -120,6 +142,40 @@ app.post('/api/workspaces/:id/boards', needAuth, async (req: any, reply) => {
   ]);
   await pool.query(`INSERT INTO board_members VALUES ($1,$2,'owner')`, [rows[0].id, req.uid]);
   return rows[0];
+});
+
+/** Boards someone shared with me by link: I am a board member but not in the workspace. */
+app.get('/api/shared-boards', needAuth, async (req: any) => {
+  const { rows } = await pool.query(
+    `SELECT b.id,b.name,b.created_at,bm.role FROM board_members bm JOIN boards b ON b.id=bm.board_id
+      WHERE bm.user_id=$1 AND NOT EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id=b.workspace_id AND wm.user_id=$1)
+      ORDER BY b.created_at DESC`,
+    [req.uid],
+  );
+  return { boards: rows };
+});
+
+app.patch('/api/boards/:id', needAuth, async (req: any, reply) => {
+  if (!canEdit(await boardRole(req.uid, req.params.id))) return reply.code(403).send({ error: 'need editor role' });
+  const name = String(req.body?.name ?? '').trim().slice(0, 120);
+  if (!name) return reply.code(400).send({ error: 'name is required' });
+  await pool.query('UPDATE boards SET name=$1 WHERE id=$2', [name, req.params.id]);
+  return { id: req.params.id, name };
+});
+
+/** Deletes the board and, by cascade, its history and comments. Open sockets are closed by the sync role re-check. */
+app.delete('/api/boards/:id', needAuth, async (req: any, reply) => {
+  if ((await boardRole(req.uid, req.params.id)) !== 'owner') return reply.code(403).send({ error: 'only owners can delete a board' });
+  await pool.query('DELETE FROM boards WHERE id=$1', [req.params.id]);
+  return { ok: true };
+});
+
+/** Remove one person's board-level access (someone who joined by link). */
+app.delete('/api/boards/:id/members/:uid', needAuth, async (req: any, reply) => {
+  if ((await boardRole(req.uid, req.params.id)) !== 'owner') return reply.code(403).send({ error: 'only owners can remove people' });
+  const r = await pool.query(`DELETE FROM board_members WHERE board_id=$1 AND user_id=$2 AND role<>'owner'`, [req.params.id, req.params.uid]);
+  if (!r.rowCount) return reply.code(404).send({ error: 'this person has no removable access to the board' });
+  return { ok: true };
 });
 
 app.get('/api/boards/:id', needAuth, async (req: any, reply) => {
@@ -141,7 +197,10 @@ app.get('/api/boards/:id/members', needAuth, async (req: any, reply) => {
      UNION SELECT u.id,u.name,u.email,bm.role FROM board_members bm JOIN users u ON u.id=bm.user_id WHERE bm.board_id=$1`,
     [req.params.id],
   );
-  return { members: rows };
+  // "guest" = has access only through this board (joined by link), so it can be removed from the board
+  const inWorkspace = await pool.query('SELECT wm.user_id FROM workspace_members wm JOIN boards b ON b.workspace_id=wm.workspace_id WHERE b.id=$1', [req.params.id]);
+  const ws = new Set(inWorkspace.rows.map((r) => r.user_id));
+  return { members: rows.map((m) => ({ ...m, guest: !ws.has(m.id) && m.role !== 'owner' })) };
 });
 
 // ---------------------------------------------------------------- share links
@@ -186,6 +245,7 @@ app.post('/api/boards/:id/ai', needAuth, async (req: any, reply) => {
   if (!AI_KINDS.includes(kind)) return reply.code(400).send({ error: 'unknown kind' });
   if (kind === 'cluster' && (!Array.isArray(ids) || ids.length < 2)) return reply.code(400).send({ error: 'select at least 2 sticky notes' });
   if (kind === 'diagram' && !String(prompt ?? '').trim()) return reply.code(400).send({ error: 'describe the diagram' });
+  if ((await bump(`rl:ai:${req.uid}`, 60)) > AI_PER_MINUTE) return reply.code(429).send({ error: 'too many AI requests, wait a minute and try again' });
   const { rows } = await pool.query('INSERT INTO ai_jobs(board_id,user_id,kind,input) VALUES ($1,$2,$3,$4) RETURNING id', [
     req.params.id, req.uid, kind, JSON.stringify({ ids, prompt, anchor }),
   ]);
