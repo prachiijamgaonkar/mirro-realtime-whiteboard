@@ -98,7 +98,9 @@ export class Provider {
         awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(dec), this);
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      // the server says our role changed: reload so the whole UI reflects the new permissions
+      if (ev.code === 4003) { location.reload(); return; }
       this.synced = false;
       // drop remote cursors; keep our own state
       awarenessProtocol.removeAwarenessStates(this.awareness, [...this.awareness.getStates().keys()].filter((c) => c !== this.doc.clientID), this);

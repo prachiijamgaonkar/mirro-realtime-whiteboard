@@ -158,4 +158,21 @@ test('initial state download: compressed, access-checked, same content as the CR
   assert.deepEqual([...doc.getMap<Y.Map<any>>('objects').values()].map((m) => m.get('text')), ['from state']);
 });
 
+test('removing a member closes their open websocket (code 4003)', async () => {
+  const signup = async (name: string) => {
+    const email = `${name}${Date.now()}${Math.random().toString(36).slice(2, 6)}@test.local`;
+    const r = (await (await fetch(`${API}/api/auth/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, name, password: 'Test-pass-123' }) })).json()) as any;
+    return { email, token: r.token as string, id: r.user.id as string };
+  };
+  const owner = await signup('own'), other = await signup('oth');
+  const ws = ((await (await fetch(`${API}/api/workspaces`, { headers: H(owner.token) })).json()) as any).workspaces[0].id;
+  const board = ((await (await fetch(`${API}/api/workspaces/${ws}/boards`, { method: 'POST', headers: H(owner.token), body: '{"name":"b"}' })).json()) as any).id;
+  await fetch(`${API}/api/workspaces/${ws}/members`, { method: 'POST', headers: H(owner.token), body: JSON.stringify({ email: other.email, role: 'editor' }) });
+  const sock = new WebSocket(`${SYNC.replace('http', 'ws')}/sync/${board}?token=${other.token}`);
+  await new Promise((r, j) => { sock.on('open', r); sock.on('error', j); });
+  const closed = new Promise<number>((r) => sock.on('close', (code) => r(code)));
+  await fetch(`${API}/api/workspaces/${ws}/members/${other.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${owner.token}` } });
+  assert.equal(await closed, 4003);
+});
+
 after(() => setTimeout(() => process.exit(0), 100));

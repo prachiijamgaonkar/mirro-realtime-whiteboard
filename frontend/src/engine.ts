@@ -238,12 +238,13 @@ export class Engine {
     this.invalidate(); this.onViewport();
   }
   zoomBy(f: number) { this.zoomAt(this.canvas.clientWidth / 2, this.canvas.clientHeight / 2, f); }
+  rightInset = 0; // width covered by an open side panel, so fit() keeps content visible
   fit() {
     const objs = this.all().filter((o) => o.type !== 'connector');
     if (!objs.length) { this.zoom = 1; this.px = 80; this.py = 80; this.invalidate(); this.onViewport(); return; }
     const x1 = Math.min(...objs.map((o) => o.x)), y1 = Math.min(...objs.map((o) => o.y));
     const x2 = Math.max(...objs.map((o) => o.x + o.w)), y2 = Math.max(...objs.map((o) => o.y + o.h));
-    const W = this.canvas.clientWidth, H = this.canvas.clientHeight, pad = 60, L = 90; // L: room for the toolbar
+    const W = this.canvas.clientWidth - this.rightInset, H = this.canvas.clientHeight, pad = 60, L = 90; // L: room for the toolbar
     this.zoom = Math.min(2, Math.max(0.05, Math.min((W - L - pad * 2) / (x2 - x1 || 1), (H - pad * 2) / (y2 - y1 || 1))));
     this.px = L + (W - L - (x2 - x1) * this.zoom) / 2 - x1 * this.zoom;
     this.py = (H - (y2 - y1) * this.zoom) / 2 - y1 * this.zoom;

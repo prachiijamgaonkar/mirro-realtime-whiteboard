@@ -57,6 +57,11 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
   if (closed) return;
   const writable = canEdit(role); // enforced here, on the server, per connection
   live.conns.add(ws);
+  // roles can change while a socket is open: re-check, and close so the client reconnects with the new one
+  const recheck = setInterval(async () => {
+    try { if ((await boardRole(uid, boardId)) !== role) ws.close(4003, 'role changed'); } catch { /* database hiccup: try again */ }
+  }, 10_000);
+  ws.on('close', () => clearInterval(recheck));
   const controlled = new Set<number>(); // awareness client ids owned by this socket
 
   const send = (buf: Uint8Array) => ws.readyState === WebSocket.OPEN && ws.send(buf);

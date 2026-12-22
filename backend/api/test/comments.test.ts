@@ -51,4 +51,27 @@ test('mark read; resolve and delete permissions', async () => {
   assert.equal((await call(`/api/comments/${id}`, s.editor_token, 'DELETE')).status, 403, 'only author/owner delete');
   assert.equal((await call(`/api/comments/${id}`, s.commenter_token, 'DELETE')).status, 200);
 });
+test('workspace members: owner manages them, the owner cannot be demoted, removal removes access', async () => {
+  const signup = async (name: string) => {
+    const email = `${name}${Date.now()}${Math.random().toString(36).slice(2, 6)}@test.local`;
+    const r = (await (await fetch(`${API}/api/auth/signup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, name, password: 'Test-pass-123' }) })).json()) as any;
+    return { email, token: r.token as string, id: r.user.id as string };
+  };
+  const owner = await signup('own'), other = await signup('oth');
+  const req = async (path: string, t: string, method = 'GET', body?: unknown) => fetch(`${API}${path}`, { method, headers: body ? H(t) : { authorization: `Bearer ${t}` }, body: body ? JSON.stringify(body) : undefined });
+  const ws = ((await (await req('/api/workspaces', owner.token)).json()) as any).workspaces[0].id;
+  const board = ((await (await req(`/api/workspaces/${ws}/boards`, owner.token, 'POST', { name: 'b' })).json()) as any).id;
+  const members = `/api/workspaces/${ws}/members`;
+  assert.equal((await req(members, other.token)).status, 403);
+  assert.equal((await req(members, owner.token, 'POST', { email: owner.email, role: 'viewer' })).status, 400, 'owner keeps ownership');
+  assert.equal((await req(members, owner.token, 'POST', { email: other.email, role: 'commenter' })).status, 200);
+  assert.equal(((await (await req(members, other.token)).json()) as any).members.length, 2);
+  assert.equal((await req(members, other.token, 'POST', { email: other.email, role: 'editor' })).status, 403, 'non-owners cannot promote themselves');
+  assert.equal((await req(`/api/workspaces/${ws}/boards`, other.token, 'POST', { name: 'no' })).status, 403);
+  assert.equal((await req(`/api/boards/${board}`, other.token)).status, 200);
+  assert.equal((await req(`${members}/${owner.id}`, owner.token, 'DELETE')).status, 400);
+  assert.equal((await req(`${members}/${other.id}`, owner.token, 'DELETE')).status, 200);
+  assert.equal((await req(`/api/boards/${board}`, other.token)).status, 403);
+});
+
 after(() => setTimeout(() => process.exit(0), 100));

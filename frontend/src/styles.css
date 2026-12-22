@@ -28,3 +28,8 @@ body { background: #eef0f6; }
 .panel { position: absolute; right: 10px; top: 60px; width: 300px; max-height: 70vh; overflow: auto; background: #fff; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 14px; z-index: 11; }
 .panel h3 { margin: 0 0 8px; } .panel .item { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #f0f0f5; font-size: 13px; }
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #eef; color: #4338ca; text-transform: capitalize; }
+
+.members { margin-top: 12px; padding: 14px; border: 1px solid #e0e0f0; border-radius: 10px; }
+.members h3 { margin: 0 0 6px; } .members .member { padding: 6px 0; border-bottom: 1px solid #f0f0f5; font-size: 14px; }
+.home select { padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; }
+.home .btn { white-space: nowrap; }

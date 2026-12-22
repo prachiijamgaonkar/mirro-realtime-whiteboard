@@ -52,7 +52,7 @@ app.get('/api/me', needAuth, async (req: Req) => {
 // ---------------------------------------------------------------- workspaces & boards
 app.get('/api/workspaces', needAuth, async (req: Req) => {
   const { rows } = await pool.query(
-    `SELECT w.id, w.name, m.role FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id WHERE m.user_id=$1 ORDER BY w.created_at`,
+    `SELECT w.id, w.name, m.role FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id WHERE m.user_id=$1 ORDER BY (m.role='owner') DESC, w.created_at`,
     [req.uid],
   );
   return { workspaces: rows };
@@ -64,16 +64,42 @@ app.post('/api/workspaces', needAuth, async (req: any) => {
   return rows[0];
 });
 
+app.get('/api/workspaces/:id/members', needAuth, async (req: any, reply) => {
+  const me = await pool.query('SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [req.params.id, req.uid]);
+  if (!me.rowCount) return reply.code(403).send({ error: 'forbidden' });
+  const { rows } = await pool.query(
+    `SELECT u.id,u.name,u.email,m.role FROM workspace_members m JOIN users u ON u.id=m.user_id WHERE m.workspace_id=$1 ORDER BY (m.role='owner') DESC, u.name`,
+    [req.params.id],
+  );
+  return { members: rows };
+});
+
+app.delete('/api/workspaces/:id/members/:uid', needAuth, async (req: any, reply) => {
+  const { id, uid } = req.params;
+  const roles = await pool.query('SELECT user_id, role FROM workspace_members WHERE workspace_id=$1', [id]);
+  const roleOf = (u: string) => roles.rows.find((r) => r.user_id === u)?.role;
+  if (roleOf(req.uid) !== 'owner') return reply.code(403).send({ error: 'only owners can remove members' });
+  if (roleOf(uid) === 'owner') return reply.code(400).send({ error: 'an owner cannot be removed' });
+  await pool.query('DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [id, uid]);
+  // board-level grants inside this workspace go too, otherwise removal would not remove access
+  await pool.query('DELETE FROM board_members WHERE user_id=$2 AND board_id IN (SELECT id FROM boards WHERE workspace_id=$1)', [id, uid]);
+  return { ok: true };
+});
+
 app.post('/api/workspaces/:id/members', needAuth, async (req: any, reply) => {
   const me = await pool.query('SELECT role FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [req.params.id, req.uid]);
   if (me.rows[0]?.role !== 'owner') return reply.code(403).send({ error: 'only owners can add members' });
   const u = await pool.query('SELECT id FROM users WHERE email=$1', [String(req.body?.email ?? '').toLowerCase()]);
   if (!u.rows[0]) return reply.code(404).send({ error: 'no such user' });
+  const current = await pool.query('SELECT role FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [req.params.id, u.rows[0].id]);
+  if (current.rows[0]?.role === 'owner') return reply.code(400).send({ error: "an owner's role cannot be changed" });
   const role: Role = ['editor', 'commenter', 'viewer'].includes(req.body?.role) ? req.body.role : 'viewer';
   await pool.query(
     `INSERT INTO workspace_members VALUES ($1,$2,$3) ON CONFLICT (workspace_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
     [req.params.id, u.rows[0].id, role],
   );
+  // a new workspace role replaces older per-board grants, so lowering someone really lowers them
+  await pool.query(`DELETE FROM board_members WHERE user_id=$2 AND role<>'owner' AND board_id IN (SELECT id FROM boards WHERE workspace_id=$1)`, [req.params.id, u.rows[0].id]);
   return { ok: true };
 });
 

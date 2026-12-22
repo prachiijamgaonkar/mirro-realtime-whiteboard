@@ -43,18 +43,64 @@ function Home() {
   const [ws, setWs] = useState<string>('');
   const [boards, setBoards] = useState<any[]>([]);
   const [name, setName] = useState('');
-  useEffect(() => { api('/api/me').then((r) => setMe(r.user)); api('/api/workspaces').then((r) => { setWss(r.workspaces); setWs(r.workspaces[0]?.id ?? ''); }); }, []);
-  const load = () => ws && api(`/api/workspaces/${ws}/boards`).then((r) => setBoards(r.boards));
-  useEffect(() => { load(); }, [ws]);
-  const create = async () => { const b = await api(`/api/workspaces/${ws}/boards`, { body: { name: name || 'Untitled board' } }); go(`#/b/${b.id}`); };
+  const [showMembers, setShowMembers] = useState(false);
+  const [err, setErr] = useState('');
+  const loadWorkspaces = (select?: string) => api('/api/workspaces').then((r) => { setWss(r.workspaces); setWs((cur) => select ?? (cur || (r.workspaces[0]?.id ?? ''))); });
+  useEffect(() => { api('/api/me').then((r) => setMe(r.user)); loadWorkspaces(); }, []);
+  useEffect(() => { setErr(''); if (ws) api(`/api/workspaces/${ws}/boards`).then((r) => setBoards(r.boards)).catch((e) => setErr(e.message)); }, [ws]);
+  const role = wss.find((w) => w.id === ws)?.role;
+  const canCreate = role === 'owner' || role === 'editor';
+  const create = async () => {
+    try { const b = await api(`/api/workspaces/${ws}/boards`, { body: { name: name.trim() || 'Untitled board' } }); go(`#/b/${b.id}`); } catch (e: any) { setErr(e.message); }
+  };
   return (
     <div className="home">
       <div className="row" style={{ justifyContent: 'space-between' }}><h1>Your boards</h1>
-        <div className="row"><span className="muted">{me?.name}</span><button className="btn ghost sm" onClick={() => { setToken(null); location.reload(); }}>Log out</button></div></div>
+        <div className="row"><span className="muted">{me?.name}</span><Bell onOpen={(bid) => go(`#/b/${bid}`)} /><button className="btn ghost sm" onClick={() => { setToken(null); location.reload(); }}>Log out</button></div></div>
       <div className="row"><select value={ws} onChange={(e) => setWs(e.target.value)}>{wss.map((w) => <option key={w.id} value={w.id}>{w.name} ({w.role})</option>)}</select>
-        <input placeholder="New board name" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} /><button className="btn" onClick={create}>Create board</button></div>
+        <button className="btn ghost" onClick={() => setShowMembers(!showMembers)}>Members</button></div>
+      <div className="row"><input placeholder="New board name" value={name} onChange={(e) => setName(e.target.value)} disabled={!canCreate} style={{ flex: 1 }} /><button className="btn" onClick={create} disabled={!canCreate}>Create board</button></div>
+      {role && !canCreate && <p className="muted">You are a {role} in this workspace. Only owners and editors can create boards.</p>}
+      {err && <div className="err">{err}</div>}
+      {showMembers && ws && <Members ws={ws} isOwner={role === 'owner'} onCreated={(id) => loadWorkspaces(id)} />}
       <div className="cards">{boards.map((b) => <div key={b.id} className="card" onClick={() => go(`#/b/${b.id}`)}><b>{b.name}</b><div className="muted">{new Date(b.created_at).toLocaleDateString()}</div></div>)}</div>
-      {!boards.length && <p className="muted">No boards yet. Create one to get started.</p>}
+      {!boards.length && <p className="muted">No boards yet.{canCreate ? ' Create one to get started.' : ''}</p>}
+    </div>
+  );
+}
+
+const ROLES = ['editor', 'commenter', 'viewer'];
+
+function Members({ ws, isOwner, onCreated }: { ws: string; isOwner: boolean; onCreated: (id: string) => void }) {
+  const [list, setList] = useState<any[]>([]);
+  const [email, setEmail] = useState(''); const [role, setRole] = useState('editor');
+  const [wsName, setWsName] = useState(''); const [err, setErr] = useState('');
+  const load = () => api(`/api/workspaces/${ws}/members`).then((r) => setList(r.members)).catch((e) => setErr(e.message));
+  useEffect(() => { setErr(''); load(); }, [ws]);
+  const run = async (action: () => Promise<unknown>) => { setErr(''); try { await action(); await load(); } catch (e: any) { setErr(e.message); } };
+  const setMember = (mail: string, r: string) => run(() => api(`/api/workspaces/${ws}/members`, { body: { email: mail, role: r } }));
+  return (
+    <div className="members">
+      <h3>Workspace members</h3>
+      {list.map((m) => (
+        <div className="row member" key={m.id}>
+          <span style={{ flex: 1 }}>{m.name} <span className="muted">{m.email}</span></span>
+          {isOwner && m.role !== 'owner'
+            ? <><select value={m.role} onChange={(e) => setMember(m.email, e.target.value)}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select>
+              <button className="btn ghost sm" onClick={() => run(() => api(`/api/workspaces/${ws}/members/${m.id}`, { method: 'DELETE' }))}>Remove</button></>
+            : <span className="badge">{m.role}</span>}
+        </div>
+      ))}
+      {isOwner && <div className="row">
+        <input placeholder="Email of a registered user" value={email} onChange={(e) => setEmail(e.target.value)} style={{ flex: 1 }} />
+        <select value={role} onChange={(e) => setRole(e.target.value)}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select>
+        <button className="btn sm" disabled={!email.trim()} onClick={() => setMember(email.trim(), role).then(() => setEmail(''))}>Add member</button>
+      </div>}
+      <div className="row">
+        <input placeholder="New workspace name" value={wsName} onChange={(e) => setWsName(e.target.value)} style={{ flex: 1 }} />
+        <button className="btn ghost sm" disabled={!wsName.trim()} onClick={() => run(async () => { const w = await api('/api/workspaces', { body: { name: wsName.trim() } }); setWsName(''); onCreated(w.id); })}>New workspace</button>
+      </div>
+      {err && <div className="err">{err}</div>}
     </div>
   );
 }
@@ -62,7 +108,7 @@ function Home() {
 function Join({ token }: { token: string }) {
   const [err, setErr] = useState('');
   useEffect(() => { api(`/api/share/${token}/join`, { method: 'POST', body: {} }).then((r) => go(`#/b/${r.board_id}`)).catch((e) => setErr(e.message)); }, []);
-  return <div className="auth">{err ? <div className="err">{err}</div> : 'Joining board…'}</div>;
+  return <div className="auth">{err ? <><div className="err">{err}</div><button className="btn" onClick={() => go('#/')}>Go to your boards</button></> : 'Joining board…'}</div>;
 }
 
 const TOOLS: [Tool, string, string][] = [['select', '↖', 'Select (V)'], ['hand', '✋', 'Pan (H / hold Space)'], ['sticky', '🗒', 'Sticky note (S)'], ['rect', '▭', 'Rectangle (R)'], ['ellipse', '◯', 'Ellipse (O)'], ['text', 'T', 'Text (T)'], ['connector', '⤳', 'Connector (C)'], ['frame', '▢', 'Frame (F)']];
@@ -85,6 +131,7 @@ function BoardPage({ id }: { id: string }) {
   };
   useEffect(() => () => stopVoice.current?.(), []);
   const [, force] = useState(0);
+  useEffect(() => { if (eng) eng.rightInset = panel ? 360 : 0; }, [eng, panel]);
 
   useEffect(() => {
     let e: Engine | null = null; let dead = false;
@@ -311,7 +358,7 @@ function CommentPanel({ id, objectId, eng, comments, members, me, role, reload, 
 
 function SharePanel({ id }: { id: string }) {
   const [link, setLink] = useState(''); const [role, setRole] = useState('viewer');
-  useEffect(() => { api(`/api/boards/${id}`).then((r) => r.board.share_token && setLink(`${location.origin}/#/join/${r.board.share_token}`)); }, []);
+  useEffect(() => { api(`/api/boards/${id}`).then((r) => { if (!r.board.share_token) return; setLink(`${location.origin}/#/join/${r.board.share_token}`); setRole(r.board.share_role); }); }, []);
   const make = async () => { const r = await api(`/api/boards/${id}/share`, { body: { role } }); setLink(`${location.origin}/#/join/${r.share_token}`); };
   const revoke = async () => { await api(`/api/boards/${id}/share`, { method: 'DELETE' }); setLink(''); };
   return <div className="panel"><h3>Share link</h3>
