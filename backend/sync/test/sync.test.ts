@@ -144,4 +144,18 @@ test('version history: save, mutate, restore', async () => {
   assert.equal(objs[0].text, 'keep');
 });
 
+test('initial state download: compressed, access-checked, same content as the CRDT', async () => {
+  const s = await session();
+  await fetch(`${SYNC}/api/boards/${s.board_id}/objects`, { method: 'POST', headers: H(s.owner_token), body: JSON.stringify({ type: 'sticky', text: 'from state' }) });
+  const url = `${SYNC}/api/boards/${s.board_id}/state`;
+  assert.equal((await fetch(url)).status, 401);
+  const other = await session();
+  assert.equal((await fetch(url, { headers: H(other.owner_token) })).status, 403, 'not a member of this board');
+  const r = await fetch(url, { headers: H(s.viewer_token) });
+  assert.equal(r.status, 200);
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, new Uint8Array(await r.arrayBuffer()));
+  assert.deepEqual([...doc.getMap<Y.Map<any>>('objects').values()].map((m) => m.get('text')), ['from state']);
+});
+
 after(() => setTimeout(() => process.exit(0), 100));

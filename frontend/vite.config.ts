@@ -10,7 +10,7 @@ export default defineConfig({
     proxy: {
       '/sync': { target: SYNC, ws: true },
       // object + version endpoints are served by the sync service (they go through the CRDT)
-      '^/api/boards/[0-9a-f-]{36}/(objects|versions)': { target: SYNC },
+      '^/api/boards/[0-9a-f-]{36}/(objects|versions|state)': { target: SYNC },
       '/api': { target: API },
     },
   },

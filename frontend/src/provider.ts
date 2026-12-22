@@ -22,10 +22,23 @@ export class Provider {
   private closed = false;
   private timer: any;
 
-  constructor(private url: () => string, readonly doc: Y.Doc, readonly awareness: awarenessProtocol.Awareness) {
+  constructor(private url: () => string, readonly doc: Y.Doc, readonly awareness: awarenessProtocol.Awareness, private initial?: () => Promise<ArrayBuffer>) {
     doc.on('update', this.onDoc);
     awareness.on('update', this.onAwareness);
     window.addEventListener('online', this.connect);
+    void this.start();
+  }
+
+  /** Fetch the compressed board state first (fast path), then open the websocket to sync the rest. */
+  private async start() {
+    if (this.initial) {
+      try {
+        const state = await this.initial();
+        if (this.closed) return;
+        Y.applyUpdate(this.doc, new Uint8Array(state), this); // origin = provider: not echoed, not undoable
+        this.onSynced();
+      } catch { /* fall back to loading everything over the websocket */ }
+    }
     this.connect();
   }
 

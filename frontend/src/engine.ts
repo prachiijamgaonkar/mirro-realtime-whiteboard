@@ -76,7 +76,11 @@ export class Engine {
     this.user = user;
     this.ctx = canvas.getContext('2d')!;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    this.provider = new Provider(() => `${proto}://${location.host}/sync/${boardId}?token=${encodeURIComponent(token)}`, this.doc, this.awareness);
+    this.provider = new Provider(() => `${proto}://${location.host}/sync/${boardId}?token=${encodeURIComponent(token)}`, this.doc, this.awareness, async () => {
+      const r = await fetch(`/api/boards/${boardId}/state`, { headers: { authorization: `Bearer ${token}` } });
+      if (!r.ok) throw new Error(String(r.status));
+      return r.arrayBuffer();
+    });
     this.provider.onStatus = (s) => this.onStatus(s);
     this.provider.onSynced = () => { if (this.loadMs == null) { this.refresh(); this.loadMs = Math.round(performance.now() - this.t0); this.readyAtMs = Math.round(performance.now()); } };
     this.awareness.setLocalStateField('user', user);

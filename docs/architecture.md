@@ -62,6 +62,10 @@ Postgres, two tables (`shared/src/schema.sql`):
 `up_to_update_id`. A 2,000-object board loads in ~0.2–0.6 s end to end (measured on the production
 build, localhost).
 
+On first open the browser downloads that state as one gzipped HTTP response (`GET /api/boards/:id/state`,
+same role check), and the WebSocket handshake then exchanges only the difference. This matters behind
+proxies that strip WebSocket compression (the Cloudflare tunnel does).
+
 **Compaction:** after 200 updates, every 30 s for live boards, and when a board goes idle, the server
 writes the current state as a new `compact` snapshot and deletes the updates it folded in. Only updates
 older than 30 s are deleted. With several sync instances an update written by another instance may not

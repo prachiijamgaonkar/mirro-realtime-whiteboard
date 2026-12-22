@@ -6,6 +6,7 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { randomUUID } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import {
   config, pool, boardRole, canEdit, verifyToken, bearer, listObjects, writeObject, objectsMap, readObject,
   OBJECT_TYPES, type Role,
@@ -23,7 +24,8 @@ app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body,
 });
 
 // ---------------------------------------------------------------- WebSocket
-const wss = new WebSocketServer({ noServer: true });
+// compress large frames (the initial board state); small realtime updates are sent as-is
+const wss = new WebSocketServer({ noServer: true, perMessageDeflate: { threshold: 1024 } });
 
 app.server.on('upgrade', async (req, socket, head) => {
   try {
@@ -171,6 +173,19 @@ app.delete('/api/boards/:id/objects/:oid', async (req: any, reply) => {
   const live = await getDoc(req.params.id);
   live.doc.transact(() => objectsMap(live.doc).delete(req.params.oid), 'api');
   return { ok: true };
+});
+
+/**
+ * Initial board state as one gzipped HTTP response. Proxies/tunnels may strip WebSocket compression,
+ * but HTTP compression survives; the client applies this first, then the websocket handshake only
+ * exchanges the difference.
+ */
+app.get('/api/boards/:id/state', async (req: any, reply) => {
+  const a = await authBoard(req, reply, 'read');
+  if (!a || 'statusCode' in a) return;
+  const live = await getDoc(req.params.id);
+  reply.header('content-type', 'application/octet-stream').header('content-encoding', 'gzip').header('cache-control', 'no-store');
+  return reply.send(gzipSync(Buffer.from(Y.encodeStateAsUpdate(live.doc))));
 });
 
 // ---------------------------------------------------------------- Version history
