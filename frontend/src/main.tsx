@@ -9,11 +9,15 @@ import { UiHost, ErrorBoundary } from './ui';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage } from './pages/home/HomePage';
 import { JoinPage } from './pages/JoinPage';
+import { ResetPage, VerifyPage } from './pages/EmailLinkPages';
 import { BoardPage } from './pages/board/BoardPage';
 import './styles.css';
 
 function App() {
   const hash = useHash();
+  // emailed links work whether or not this browser is signed in
+  const link = hash.match(/^#\/(reset|verify)\/([0-9a-f]+)$/);
+  if (link) return link[1] === 'reset' ? <ResetPage token={link[2]} /> : <VerifyPage token={link[2]} />;
   if (!getToken()) {
     if (hash.startsWith('#/join/') || hash.startsWith('#/b/')) sessionStorage.setItem('after-login', hash);
     return <AuthPage />;

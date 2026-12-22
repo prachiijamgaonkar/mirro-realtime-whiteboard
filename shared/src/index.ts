@@ -39,13 +39,20 @@ export async function boardRole(userId: string, boardId: string): Promise<Role |
 
 // ---------- auth tokens ----------
 export const signToken = (userId: string) => jwt.sign({ uid: userId }, config.jwtSecret, { expiresIn: '7d' });
-export function verifyToken(token: string | undefined | null): string | null {
+/** The signed-in user for a session token, or null. Sessions older than the last password change are dead. */
+export async function verifyToken(token: string | undefined | null): Promise<string | null> {
   if (!token) return null;
+  let claim: { uid: string; iat: number };
   try {
-    return (jwt.verify(token, config.jwtSecret) as { uid: string }).uid;
+    claim = jwt.verify(token, config.jwtSecret) as typeof claim;
   } catch {
     return null;
   }
+  const { rowCount } = await pool.query(
+    'SELECT 1 FROM users WHERE id=$1 AND (password_changed_at IS NULL OR password_changed_at <= to_timestamp($2))',
+    [claim.uid, claim.iat],
+  );
+  return rowCount ? claim.uid : null;
 }
 export const bearer = (header?: string) => (header?.startsWith('Bearer ') ? header.slice(7) : null);
 

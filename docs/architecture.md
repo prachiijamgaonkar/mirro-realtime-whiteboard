@@ -132,3 +132,6 @@ mistakes show under the form, other failures and successes are toasts, destructi
 
 **Frontend layout:** `frontend/src/pages/` has one file per screen and panel, built with MUI components and one theme (`theme.ts`).
 The canvas is not MUI: `engine.ts` draws it on an HTML canvas, and `provider.ts` syncs it. React only renders the controls around it.
+
+**Email links:** password reset (1 hour) and address confirmation (2 days) use random single-use tokens; only their SHA-256 hash is stored.
+Links are built from `PUBLIC_URL`, never from request headers. A password change ends every older session. Confirmation is a reminder and blocks nothing, so automated signups keep working. Without `SMTP_URL` these features are hidden.

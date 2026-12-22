@@ -8,16 +8,18 @@
     "test": "tsx --env-file-if-exists=../../.env --test test/*.test.ts"
   },
   "dependencies": {
+    "@fastify/cors": "^10.0.0",
     "@mirro/shared": "*",
     "bcryptjs": "^2.4.3",
-    "fastify": "^5.0.0",
-    "@fastify/cors": "^10.0.0",
     "bullmq": "^5.34.0",
-    "ioredis": "^5.4.0"
+    "fastify": "^5.0.0",
+    "ioredis": "^5.4.0",
+    "nodemailer": "^10.6.10"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
   }

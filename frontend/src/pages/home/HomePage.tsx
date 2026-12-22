@@ -31,6 +31,9 @@ export function HomePage() {
   const [name, setName] = useState('');
   const [showMembers, setShowMembers] = useState(false);
   const [err, setErr] = useState('');
+  const [mail, setMail] = useState(false);
+  useEffect(() => { api('/api/auth/config').then((r) => setMail(r.mail)).catch(() => {}); }, []);
+  const resend = async () => { await api('/api/auth/verify/resend', { body: {} }); toast.success('Confirmation email sent'); };
 
   const loadWorkspaces = (select?: string) => api('/api/workspaces').then((r) => { setWss(r.workspaces); setWs((cur) => select ?? (cur || (r.workspaces[0]?.id ?? ''))); });
   const loadBoards = () => api(`/api/workspaces/${ws}/boards`).then((r) => setBoards(r.boards));
@@ -65,6 +68,7 @@ export function HomePage() {
         </Toolbar>
       </AppBar>
       <Container maxWidth="md" sx={{ py: 4 }}>
+        {mail && me && !me.email_verified && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={resend}>Send again</Button>}>Please confirm your email: we sent a link to {me.email}.</Alert>}
         <Typography variant="h4" component="h1">Your boards</Typography>
         <Stack component="form" onSubmit={create} direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 2 }}>
           <TextField select value={wss.length ? ws : ''} onChange={(e) => setWs(e.target.value)} sx={{ minWidth: 220 }} slotProps={{ htmlInput: { 'aria-label': 'Workspace' } }}>

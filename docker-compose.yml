@@ -7,6 +7,9 @@ x-backend: &backend
     DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:-mirro}@postgres:5432/mirro
     REDIS_URL: redis://redis:6379
     JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+    SMTP_URL: "${SMTP_URL:-}"
+    MAIL_FROM: "${MAIL_FROM:-}"
+    PUBLIC_URL: "${PUBLIC_URL:-}"
     INTERNAL_KEY: ${INTERNAL_KEY:?set INTERNAL_KEY}
     ENABLE_EVAL: ${ENABLE_EVAL:-0}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

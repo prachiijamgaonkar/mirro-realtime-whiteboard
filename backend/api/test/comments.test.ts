@@ -21,7 +21,7 @@ test('roles: viewers cannot comment, commenters can, signed out cannot read', as
 
 test('mentions and replies create notifications for the right people only', async () => {
   const s = await session();
-  const ed = verifyToken(s.editor_token)!, ow = verifyToken(s.owner_token)!, vi = verifyToken(s.viewer_token)!;
+  const ed = (await verifyToken(s.editor_token))!, ow = (await verifyToken(s.owner_token))!, vi = (await verifyToken(s.viewer_token))!;
   const { id: root } = (await (await post(s, s.commenter_token, { object_id: 'o1', body: 'Can @Eval owner look?', mentions: [ow] })).json()) as any;
   const o = await notes(s.owner_token);
   assert.equal(o.unread, 1); assert.equal(o.notifications[0].kind, 'mention'); assert.equal(o.notifications[0].payload.object_id, 'o1');
@@ -40,7 +40,7 @@ test('mentions and replies create notifications for the right people only', asyn
 
 test('mark read; resolve and delete permissions', async () => {
   const s = await session();
-  const ow = verifyToken(s.owner_token)!;
+  const ow = (await verifyToken(s.owner_token))!;
   const { id } = (await (await post(s, s.commenter_token, { object_id: 'o1', body: 'hey', mentions: [ow] })).json()) as any;
   const n = await notes(s.owner_token);
   await fetch(`${API}/api/notifications/read`, { method: 'POST', headers: H(s.owner_token), body: JSON.stringify({ ids: [n.notifications[0].id] }) });

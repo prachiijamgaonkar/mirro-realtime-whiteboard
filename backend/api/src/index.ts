@@ -1,11 +1,12 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import bcrypt from 'bcryptjs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { config, pool, signToken, verifyToken, bearer, boardRole, atLeast, canEdit, type Role } from '@mirro/shared';
 import { useStandardErrors } from '@mirro/shared/errors';
+import { mailEnabled, publicUrl, sendMail } from './mail.ts';
 
 const app = Fastify({ logger: false });
 useStandardErrors(app); // every error is { error: string }
@@ -18,7 +19,7 @@ await app.register(cors, { origin: true });
 type Req = FastifyRequest & { uid?: string };
 
 async function auth(req: Req, reply: FastifyReply) {
-  const uid = verifyToken(bearer(req.headers.authorization));
+  const uid = await verifyToken(bearer(req.headers.authorization));
   if (!uid) return reply.code(401).send({ error: 'unauthenticated' });
   req.uid = uid;
 }
@@ -34,6 +35,65 @@ async function bump(key: string, seconds: number) {
   return n;
 }
 
+// ---------------------------------------------------------------- emailed links (verify address, reset password)
+type LinkKind = 'reset' | 'verify';
+const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+const MAILS_PER_15_MIN = 3; // per address and kind, so nobody's inbox can be flooded
+
+async function emailLink(userId: string, email: string, kind: LinkKind) {
+  if (!mailEnabled || (await bump(`rl:mail:${kind}:${email}`, 900)) > MAILS_PER_15_MIN) return;
+  const token = randomBytes(32).toString('hex');
+  await pool.query('DELETE FROM auth_tokens WHERE user_id=$1 AND (kind=$2 OR expires_at<now())', [userId, kind]);
+  await pool.query(`INSERT INTO auth_tokens VALUES ($1,$2,$3, now() + $4::interval)`, [hashToken(token), userId, kind, kind === 'reset' ? '1 hour' : '2 days']);
+  const link = `${publicUrl}/#/${kind}/${token}`;
+  if (kind === 'reset') sendMail(email, 'Reset your Mirro password', `Set a new password here (valid for 1 hour, works once):\n\n${link}\n\nIf you did not ask for this, ignore this email.`);
+  else sendMail(email, 'Confirm your email for Mirro', `Confirm this address (valid for 2 days):\n\n${link}`);
+}
+
+/** A link works exactly once: using it deletes it. */
+async function redeem(token: unknown, kind: LinkKind): Promise<string | null> {
+  const { rows } = await pool.query('DELETE FROM auth_tokens WHERE token_hash=$1 AND kind=$2 AND expires_at>now() RETURNING user_id', [hashToken(String(token ?? '')), kind]);
+  return rows[0]?.user_id ?? null;
+}
+
+app.get('/api/auth/config', async () => ({ mail: mailEnabled }));
+
+app.post('/api/auth/forgot', async (req: any, reply) => {
+  if (!mailEnabled) return reply.code(503).send({ error: 'password reset by email is not set up on this server' });
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  if (!email) return reply.code(400).send({ error: 'email is required' });
+  const { rows } = await pool.query('SELECT id FROM users WHERE email=$1', [email]);
+  if (rows[0]) await emailLink(rows[0].id, email, 'reset');
+  return { ok: true }; // same answer either way: do not reveal who has an account
+});
+
+app.post('/api/auth/reset', async (req: any, reply) => {
+  const password = String(req.body?.password ?? '');
+  if (password.length < 6) return reply.code(400).send({ error: 'password must be 6 characters or more' });
+  const uid = await redeem(req.body?.token, 'reset');
+  if (!uid) return reply.code(400).send({ error: 'this link is invalid or has expired' });
+  // receiving the link also proves the address; older sessions stop working (see verifyToken)
+  const { rows } = await pool.query(
+    `UPDATE users SET password_hash=$1, email_verified=true, password_changed_at=date_trunc('second', now()) WHERE id=$2 RETURNING email`,
+    [await bcrypt.hash(password, 10), uid],
+  );
+  await limits.del(`rl:login:${rows[0].email}`);
+  return { ok: true };
+});
+
+app.post('/api/auth/verify', async (req: any, reply) => {
+  const uid = await redeem(req.body?.token, 'verify');
+  if (!uid) return reply.code(400).send({ error: 'this link is invalid or has expired' });
+  await pool.query('UPDATE users SET email_verified=true WHERE id=$1', [uid]);
+  return { ok: true };
+});
+
+app.post('/api/auth/verify/resend', needAuth, async (req: any) => {
+  const { rows } = await pool.query('SELECT email, email_verified FROM users WHERE id=$1', [req.uid]);
+  if (!rows[0].email_verified) await emailLink(req.uid, rows[0].email, 'verify');
+  return { ok: true };
+});
+
 // ---------------------------------------------------------------- auth
 app.post('/api/auth/signup', async (req: any, reply) => {
   const { email, name, password } = req.body ?? {};
@@ -46,6 +106,7 @@ app.post('/api/auth/signup', async (req: any, reply) => {
   // every user gets a personal workspace
   const ws = await pool.query('INSERT INTO workspaces(name,owner_id) VALUES ($1,$2) RETURNING id', [`${name}'s workspace`, rows[0].id]);
   await pool.query(`INSERT INTO workspace_members VALUES ($1,$2,'owner')`, [ws.rows[0].id, rows[0].id]);
+  await emailLink(rows[0].id, rows[0].email, 'verify'); // a reminder only: nothing is blocked while unverified
   return { token: signToken(rows[0].id), user: rows[0] };
 });
 
@@ -63,7 +124,7 @@ app.post('/api/auth/login', async (req: any, reply) => {
 });
 
 app.get('/api/me', needAuth, async (req: Req) => {
-  const { rows } = await pool.query('SELECT id,email,name FROM users WHERE id=$1', [req.uid]);
+  const { rows } = await pool.query('SELECT id,email,name,email_verified FROM users WHERE id=$1', [req.uid]);
   return { user: rows[0] };
 });
 

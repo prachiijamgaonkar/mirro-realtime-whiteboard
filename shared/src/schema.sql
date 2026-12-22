@@ -96,3 +96,13 @@ CREATE TABLE IF NOT EXISTS ai_jobs (
 
 ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS ready_at timestamptz;
 ALTER TABLE ai_jobs ADD COLUMN IF NOT EXISTS applied_by text;
+
+-- Email verification, password reset. Only a hash of each emailed token is stored.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at timestamptz;
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  token_hash text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('reset','verify')),
+  expires_at timestamptz NOT NULL
+);

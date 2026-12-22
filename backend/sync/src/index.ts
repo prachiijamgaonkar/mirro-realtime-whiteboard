@@ -34,18 +34,19 @@ app.server.on('upgrade', async (req, socket, head) => {
     const url = new URL(req.url ?? '', 'http://x');
     const m = url.pathname.match(/^\/sync\/([0-9a-f-]{36})$/);
     if (!m) throw new Error('bad path');
-    const uid = verifyToken(url.searchParams.get('token'));
+    const token = url.searchParams.get('token');
+    const uid = await verifyToken(token);
     if (!uid) throw new Error('unauthenticated');
     const role = await boardRole(uid, m[1]);
     if (!role) throw new Error('forbidden');
-    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, m[1], uid, role));
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, m[1], uid, role, token!));
   } catch {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
   }
 });
 
-async function onConnection(ws: WebSocket, boardId: string, uid: string, role: Role) {
+async function onConnection(ws: WebSocket, boardId: string, uid: string, role: Role, token: string) {
   // Attach the message handler BEFORE awaiting the (possibly slow) doc load: the client's first
   // message (sync step 1) can arrive while we are still loading, and would otherwise be dropped,
   // leaving that client without the existing board state. Early messages are queued and replayed.
@@ -61,7 +62,7 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
   live.conns.add(ws);
   // roles can change while a socket is open: re-check, and close so the client reconnects with the new one
   const recheck = setInterval(async () => {
-    try { if ((await boardRole(uid, boardId)) !== role) ws.close(4003, 'role changed or board deleted'); } catch { /* database hiccup: try again */ }
+    try { if ((await verifyToken(token)) !== uid || (await boardRole(uid, boardId)) !== role) ws.close(4003, 'role changed or board deleted'); } catch { /* database hiccup: try again */ }
   }, 10_000);
   ws.on('close', () => clearInterval(recheck));
   const controlled = new Set<number>(); // awareness client ids owned by this socket
@@ -138,7 +139,7 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
 
 // ---------------------------------------------------------------- REST: objects (go through the same CRDT)
 async function authBoard(req: any, reply: any, need: 'read' | 'write') {
-  const uid = verifyToken(bearer(req.headers.authorization));
+  const uid = await verifyToken(bearer(req.headers.authorization));
   if (!uid) return reply.code(401).send({ error: 'unauthenticated' });
   const role = await boardRole(uid, req.params.id);
   if (!role) return reply.code(403).send({ error: 'forbidden' });

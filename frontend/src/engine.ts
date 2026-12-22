@@ -56,6 +56,9 @@ export class Engine {
   private raf = 0;
   private needsDraw = true;
   private drag: Drag | null = null;
+  private touches = new Map<number, [number, number]>(); // fingers on the canvas, in screen coordinates
+  private pinching = false;
+  private stackAtDown = 0;
   private ctx: CanvasRenderingContext2D;
   private cursor = { x: 0, y: 0, sx: 0, sy: 0 };
   private marquee: [number, number, number, number] | null = null;
@@ -96,6 +99,7 @@ export class Engine {
     on(canvas, 'pointerdown', this.onDown);
     on(window, 'pointermove', this.onMove);
     on(window, 'pointerup', this.onUp);
+    on(window, 'pointercancel', this.onUp);
     on(canvas, 'wheel', this.onWheel, { passive: false });
     on(canvas, 'dblclick', this.onDbl);
     on(window, 'keydown', this.onKey);
@@ -333,6 +337,12 @@ export class Engine {
     const [sx, sy] = this.pt(e); const [wx, wy] = this.toWorld(sx, sy);
     this.canvas.setPointerCapture?.(e.pointerId);
     this.undo.stopCapturing();
+    if (e.pointerType === 'touch') {
+      this.touches.set(e.pointerId, [sx, sy]);
+      if (this.touches.size === 2) return this.beginPinch();
+      if (this.pinching) return;
+    }
+    this.stackAtDown = this.undo.undoStack.length;
     if (e.button === 1 || this.spaceDown || this.tool === 'hand') {
       this.drag = { k: 'pan', sx, sy, ox: this.px, oy: this.py }; this.canvas.style.cursor = 'grabbing'; return;
     }
@@ -370,6 +380,22 @@ export class Engine {
     this.drag = { k: 'draw', id, wx, wy };
   };
 
+  /** A second finger turns the gesture into zoom/pan, so take back whatever the first finger started. */
+  private beginPinch() {
+    if (this.drag && this.undo.undoStack.length > this.stackAtDown) { this.undo.undo(); this.selection.clear(); }
+    this.drag = null; this.marquee = null; this.connectPreview = null; this.pinching = true;
+    this.invalidate(); this.onChange();
+  }
+
+  private pinch(id: number, sx: number, sy: number) {
+    const fingers = () => { const [a, b] = [...this.touches.values()]; return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, gap: Math.hypot(a[0] - b[0], a[1] - b[1]) }; };
+    const before = fingers();
+    this.touches.set(id, [sx, sy]);
+    const now = fingers();
+    this.px += now.x - before.x; this.py += now.y - before.y;
+    this.zoomAt(now.x, now.y, before.gap > 0 ? now.gap / before.gap : 1);
+  }
+
   private beginMove(wx: number, wy: number) {
     const start = new Map<string, [number, number]>();
     const add = (o: Obj) => start.set(o.id, [o.x, o.y]);
@@ -384,6 +410,7 @@ export class Engine {
 
   private onMove = (e: PointerEvent) => {
     const [sx, sy] = this.pt(e); const [wx, wy] = this.toWorld(sx, sy);
+    if (this.pinching) { if (this.touches.has(e.pointerId) && this.touches.size >= 2) this.pinch(e.pointerId, sx, sy); return; }
     this.cursor = { x: wx, y: wy, sx, sy };
     this.awareness.setLocalStateField('cursor', { x: wx, y: wy });
     const d = this.drag;
@@ -408,6 +435,8 @@ export class Engine {
   };
 
   private onUp = (e: PointerEvent) => {
+    this.touches.delete(e.pointerId);
+    if (this.pinching) { this.pinching = this.touches.size > 0; return; }
     const d = this.drag; this.drag = null; this.marquee = null; this.connectPreview = null;
     if (!d) return;
     const [sx, sy] = this.pt(e); const [wx, wy] = this.toWorld(sx, sy);

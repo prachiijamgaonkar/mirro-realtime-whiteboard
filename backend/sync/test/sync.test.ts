@@ -66,8 +66,9 @@ test('6 concurrent editors: no lost edits, REST sees CRDT state', async () => {
       }
     }),
   );
-  await sleep(800);
   const total = 6 * PER;
+  for (let i = 0; i < 50 && editors.some((c) => c.objects().size < total); i++) await sleep(100); // up to 5 s, then assert
+  await sleep(200); // let the last writes reach the server's REST view
   for (const c of editors) assert.equal(c.objects().size, total, 'every client converged');
   const rest = (await (await fetch(`${SYNC}/api/boards/${s.board_id}/objects`, { headers: H(s.viewer_token) })).json()) as any;
   assert.equal(rest.objects.length, total, 'REST view matches CRDT');
