@@ -11,6 +11,7 @@ import {
   config, pool, boardRole, canEdit, verifyToken, bearer, listObjects, writeObject, objectsMap, readObject,
   OBJECT_TYPES, type Role,
 } from '@mirro/shared';
+import { useStandardErrors } from '@mirro/shared/errors';
 import { applyAiOps } from '@mirro/shared/ops';
 import { getDoc, releaseIfIdle } from './docs.ts';
 
@@ -18,6 +19,7 @@ const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
 
 const app = Fastify({ logger: false, bodyLimit: 10 * 1024 * 1024 });
+useStandardErrors(app); // every error is { error: string }
 // accept empty JSON bodies (e.g. POST with content-type json and no payload)
 app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
   try { done(null, body ? JSON.parse(body as string) : {}); } catch (e: any) { e.statusCode = 400; done(e); }

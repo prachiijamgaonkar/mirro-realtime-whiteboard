@@ -74,4 +74,17 @@ test('workspace members: owner manages them, the owner cannot be demoted, remova
   assert.equal((await req(`/api/boards/${board}`, other.token)).status, 403);
 });
 
+test('errors have one shape and never leak internals', async () => {
+  const s = await session();
+  const call = async (path: string, init: RequestInit = {}) => {
+    const r = await fetch(`${API}${path}`, { headers: H(s.owner_token), ...init });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  assert.deepEqual(await call('/api/boards/not-a-uuid'), { status: 400, body: { error: 'invalid id' } });
+  assert.deepEqual(await call('/api/nothing'), { status: 404, body: { error: 'not found' } });
+  assert.deepEqual(await call('/api/auth/login', { method: 'POST', body: '{bad' }), { status: 400, body: { error: 'request body is not valid JSON' } });
+  const crash = await call('/api/auth/signup', { method: 'POST', body: JSON.stringify({ email: 5, name: 'x', password: 'abcdefg' }) });
+  assert.deepEqual(crash, { status: 500, body: { error: 'something went wrong, please try again' } });
+});
+
 after(() => setTimeout(() => process.exit(0), 100));

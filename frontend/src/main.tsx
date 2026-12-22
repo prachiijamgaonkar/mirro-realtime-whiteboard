@@ -6,6 +6,7 @@ import { exportPNG, exportSVG, exportPDF } from './export';
 import { TEMPLATES, applyTemplate } from './templates';
 import { startVoice, voiceSupported, type VoiceState } from './voice';
 import { Icon, Logo, type IconName } from './icons';
+import { toast, confirmDialog, UiHost, ErrorBoundary } from './ui';
 import './styles.css';
 
 const useHash = () => useSyncExternalStore((cb) => { addEventListener('hashchange', cb); return () => removeEventListener('hashchange', cb); }, () => location.hash || '#/');
@@ -14,7 +15,7 @@ const go = (h: string) => { location.hash = h; };
 function Auth() {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [f, setF] = useState({ name: '', email: '', password: '' });
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(() => { const m = sessionStorage.getItem('flash') ?? ''; sessionStorage.removeItem('flash'); return m; });
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -108,8 +109,12 @@ function Members({ ws, isOwner, onCreated }: { ws: string; isOwner: boolean; onC
   const [wsName, setWsName] = useState(''); const [err, setErr] = useState('');
   const load = () => api(`/api/workspaces/${ws}/members`).then((r) => setList(r.members)).catch((e) => setErr(e.message));
   useEffect(() => { setErr(''); load(); }, [ws]);
-  const run = async (action: () => Promise<unknown>) => { setErr(''); try { await action(); await load(); } catch (e: any) { setErr(e.message); } };
-  const setMember = (mail: string, r: string) => run(() => api(`/api/workspaces/${ws}/members`, { body: { email: mail, role: r } }));
+  const run = async (action: () => Promise<unknown>, done: string) => { setErr(''); try { await action(); await load(); toast.success(done); return true; } catch (e: any) { setErr(e.message); return false; } };
+  const setMember = (mail: string, r: string) => run(() => api(`/api/workspaces/${ws}/members`, { body: { email: mail, role: r } }), `${mail} is now ${r}`);
+  const removeMember = async (m: any) => {
+    if (await confirmDialog('Remove member?', `${m.name} will lose access to every board in this workspace.`, 'Remove'))
+      await run(() => api(`/api/workspaces/${ws}/members/${m.id}`, { method: 'DELETE' }), `${m.name} was removed`);
+  };
   return (
     <div className="members">
       <h3>Workspace members</h3>
@@ -118,18 +123,18 @@ function Members({ ws, isOwner, onCreated }: { ws: string; isOwner: boolean; onC
           <span style={{ flex: 1 }}>{m.name} <span className="muted">{m.email}</span></span>
           {isOwner && m.role !== 'owner'
             ? <><select value={m.role} onChange={(e) => setMember(m.email, e.target.value)}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select>
-              <button className="btn ghost sm" onClick={() => run(() => api(`/api/workspaces/${ws}/members/${m.id}`, { method: 'DELETE' }))}>Remove</button></>
+              <button className="btn ghost sm" onClick={() => removeMember(m)}>Remove</button></>
             : <span className="badge">{m.role}</span>}
         </div>
       ))}
       {isOwner && <div className="row">
         <input placeholder="Email of a registered user" value={email} onChange={(e) => setEmail(e.target.value)} style={{ flex: 1 }} />
         <select value={role} onChange={(e) => setRole(e.target.value)}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select>
-        <button className="btn sm" disabled={!email.trim()} onClick={() => setMember(email.trim(), role).then(() => setEmail(''))}>Add member</button>
+        <button className="btn sm" disabled={!email.trim()} onClick={() => setMember(email.trim(), role).then((ok) => ok && setEmail(''))}>Add member</button>
       </div>}
       <div className="row">
         <input placeholder="New workspace name" value={wsName} onChange={(e) => setWsName(e.target.value)} style={{ flex: 1 }} />
-        <button className="btn ghost sm" disabled={!wsName.trim()} onClick={() => run(async () => { const w = await api('/api/workspaces', { body: { name: wsName.trim() } }); setWsName(''); onCreated(w.id); })}>New workspace</button>
+        <button className="btn ghost sm" disabled={!wsName.trim()} onClick={() => run(async () => { const w = await api('/api/workspaces', { body: { name: wsName.trim() } }); setWsName(''); onCreated(w.id); }, 'Workspace created')}>New workspace</button>
       </div>
       {err && <div className="err">{err}</div>}
     </div>
@@ -249,6 +254,7 @@ function BoardPage({ id }: { id: string }) {
         <b>{canEdit ? 'Your board is empty' : 'Nothing here yet'}</b>
         {canEdit && <span>Double-click anywhere to add a note, press <kbd>S</kbd> <kbd>R</kbd> <kbd>O</kbd> <kbd>T</kbd> to draw,<br />or ask the AI to draw a diagram.</span>}
       </div>}
+      {status === 'offline' && <div className="offline" role="status">You are offline. Changes are kept here and will sync when the connection returns.</div>}
       {voice.state === 'listening' && <div className="pill voice"><span className="dot" style={{ background: '#ef4444' }} /> Listening… each phrase becomes a sticky note</div>}
       {voice.state === 'error' && <div className="pill voice err">{voice.msg} <button className="btn ghost icon" onClick={() => setVoice({ state: 'idle' })}><Icon name="close" size={14} /></button></div>}
       {panel && <button className="panel-close" title="Close panel" aria-label="Close panel" onClick={() => setPanel('')}><Icon name="close" size={16} /></button>}
@@ -381,7 +387,10 @@ function CommentPanel({ id, objectId, eng, comments, members, me, role, reload, 
     } catch (e: any) { setErr(e.message); }
   };
   const resolve = async (c: any) => { await api(`/api/comments/${c.id}/resolve`, { body: { resolved: !c.resolved } }); reload(); };
-  const del = async (c: any) => { await api(`/api/comments/${c.id}`, { method: 'DELETE' }); reload(); };
+  const del = async (c: any) => {
+    if (!(await confirmDialog('Delete comment?', 'This cannot be undone.', 'Delete'))) return;
+    await api(`/api/comments/${c.id}`, { method: 'DELETE' }); reload();
+  };
   const render = (t: string) => t.split(/(@\w[\w.-]*)/g).map((p, i) => (p.startsWith('@') ? <b key={i} style={{ color: '#4f46e5' }}>{p}</b> : p));
   const row = (c: any, reply = false) => (
     <div key={c.id} style={{ margin: reply ? '6px 0 0 14px' : '10px 0', opacity: c.resolved ? 0.55 : 1, borderLeft: reply ? '2px solid #e5e7eb' : 'none', paddingLeft: reply ? 8 : 0 }}>
@@ -422,18 +431,27 @@ function SharePanel({ id }: { id: string }) {
   const [link, setLink] = useState(''); const [role, setRole] = useState('viewer');
   useEffect(() => { api(`/api/boards/${id}`).then((r) => { if (!r.board.share_token) return; setLink(`${location.origin}/#/join/${r.board.share_token}`); setRole(r.board.share_role); }); }, []);
   const make = async () => { const r = await api(`/api/boards/${id}/share`, { body: { role } }); setLink(`${location.origin}/#/join/${r.share_token}`); };
-  const revoke = async () => { await api(`/api/boards/${id}/share`, { method: 'DELETE' }); setLink(''); };
+  const revoke = async () => {
+    if (!(await confirmDialog('Revoke share link?', 'Nobody new can join with it. People who already joined keep access.', 'Revoke'))) return;
+    await api(`/api/boards/${id}/share`, { method: 'DELETE' }); setLink(''); toast.success('Share link revoked');
+  };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); toast.success('Link copied'); } catch { toast.error('Could not copy. Select the link and copy it.'); }
+  };
   return <div className="panel"><h3>Share link</h3>
     <div className="row"><select value={role} onChange={(e) => setRole(e.target.value)}><option>viewer</option><option>commenter</option><option>editor</option></select><button className="btn sm" onClick={make}>{link ? 'Regenerate' : 'Create link'}</button></div>
-    {link && <><input readOnly value={link} style={{ width: '100%', marginTop: 8 }} onFocus={(e) => e.target.select()} /><button className="btn ghost sm" style={{ marginTop: 6 }} onClick={revoke}>Revoke</button></>}</div>;
+    {link && <><input readOnly value={link} style={{ width: '100%', marginTop: 8 }} onFocus={(e) => e.target.select()} /><div className="row" style={{ marginTop: 6 }}><button className="btn sm" onClick={copy}>Copy link</button><button className="btn ghost sm" onClick={revoke}>Revoke</button></div></>}</div>;
 }
 
 function HistoryPanel({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [vs, setVs] = useState<any[]>([]); const [label, setLabel] = useState('');
   const load = () => api(`/api/boards/${id}/versions`).then((r) => setVs(r.versions));
   useEffect(() => { load(); }, []);
-  const save = async () => { await api(`/api/boards/${id}/versions`, { body: { label: label || 'Manual save' } }); setLabel(''); load(); };
-  const restore = async (v: any) => { if (confirm(`Restore "${v.label}"? Current state is auto-saved first.`)) { await api(`/api/boards/${id}/versions/${v.id}/restore`, { body: {} }); load(); } };
+  const save = async () => { await api(`/api/boards/${id}/versions`, { body: { label: label || 'Manual save' } }); setLabel(''); await load(); toast.success('Version saved'); };
+  const restore = async (v: any) => {
+    if (!(await confirmDialog('Restore this version?', `The board goes back to "${v.label}". The current state is saved first.`, 'Restore'))) return;
+    await api(`/api/boards/${id}/versions/${v.id}/restore`, { body: {} }); await load(); toast.success('Version restored');
+  };
   return <div className="panel"><h3>Version history</h3>
     {canEdit && <div className="row"><input placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} style={{ flex: 1 }} /><button className="btn sm" onClick={save}>Save</button></div>}
     {vs.map((v) => <div className="item" key={v.id}><span>{v.label}<div className="muted">{new Date(v.created_at).toLocaleString()}</div></span>{canEdit && <button className="btn ghost sm" onClick={() => restore(v)}>Restore</button>}</div>)}
@@ -451,4 +469,4 @@ function App() {
   return <Home />;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<ErrorBoundary><App /><UiHost /></ErrorBoundary>);

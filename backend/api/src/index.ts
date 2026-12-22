@@ -5,8 +5,10 @@ import { randomBytes } from 'node:crypto';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { config, pool, signToken, verifyToken, bearer, boardRole, atLeast, canEdit, type Role } from '@mirro/shared';
+import { useStandardErrors } from '@mirro/shared/errors';
 
 const app = Fastify({ logger: false });
+useStandardErrors(app); // every error is { error: string }
 // accept empty JSON bodies (e.g. POST with content-type json and no payload)
 app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
   try { done(null, body ? JSON.parse(body as string) : {}); } catch (e: any) { e.statusCode = 400; done(e); }

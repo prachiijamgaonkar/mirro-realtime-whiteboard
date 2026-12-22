@@ -123,3 +123,7 @@ Measured at 2,000 objects: ~0.3–5 ms per frame, ~0.6 ms while panning at 100%.
 
 **Role changes on open sockets:** the sync server re-checks each connection's role every 10 s and closes it
 (code 4003) if it changed; the client reloads with the new permissions. So revocation takes up to 10 s.
+
+**Errors:** every HTTP error is `{ "error": "message" }` (`shared/src/errors.ts`); unexpected ones are logged on the server
+and replaced by a generic message. In the browser, `api()` turns every failure into a readable `Error`; form
+mistakes show under the form, other failures and successes are toasts, destructive actions ask first (`ui.tsx`).
