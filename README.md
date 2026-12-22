@@ -16,7 +16,7 @@ Docs: [architecture](docs/architecture.md) · [deployment guide](docs/deployment
 ## Layout
 
 ```
-frontend/          React + Vite canvas app (canvas engine, Yjs provider, UI)
+frontend/          React + Vite app: MUI screens (src/pages), canvas engine, Yjs provider
 backend/api/       auth, workspaces, boards, roles, share links, comments, notifications, AI job API
 backend/sync/      realtime sync server (Yjs), persistence, object REST hooks, version history
 backend/worker/    async AI worker (BullMQ): LLM calls, layout, result delivery

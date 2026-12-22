@@ -1,13 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Icon } from './icons';
+import React, { useEffect, useState } from 'react';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import { Notice } from './components/Notice';
 
 /**
  * The app's only popups. `toast` for results of actions, `confirmDialog` before anything destructive,
  * `ErrorBoundary` so a rendering bug shows a message instead of a blank page.
- * Form mistakes are not popups: they show under the form (class "err").
+ * Form mistakes are not popups: they show under the form.
  */
 type Toast = { id: number; kind: 'error' | 'success'; text: string };
-type Ask = { title: string; message: string; confirmLabel: string; input?: string; resolve: (value: string | null) => void };
+type Ask = { id: number; title: string; message: string; confirmLabel: string; input?: string; resolve: (value: string | null) => void };
 
 let toasts: Toast[] = [];
 let ask: Ask | null = null;
@@ -24,7 +33,7 @@ function push(kind: Toast['kind'], text: string) {
 function dismiss(id: number) { toasts = toasts.filter((t) => t.id !== id); listener(); }
 export const toast = { error: (text: string) => push('error', text), success: (text: string) => push('success', text) };
 
-function open(next: Ask) { ask?.resolve(null); ask = next; listener(); }
+function open(next: Omit<Ask, 'id'>) { ask?.resolve(null); ask = { ...next, id: nextId++ }; listener(); }
 export function confirmDialog(title: string, message: string, confirmLabel = 'Confirm'): Promise<boolean> {
   return new Promise((resolve) => open({ title, message, confirmLabel, resolve: (v) => resolve(v !== null) }));
 }
@@ -34,24 +43,23 @@ export function promptDialog(title: string, initial: string, confirmLabel = 'Sav
 }
 function answer(value: string | null) { ask?.resolve(value); ask = null; listener(); }
 
-/** The browser's own modal dialog keeps keyboard focus inside and closes on Escape. */
-function Dialog({ spec }: { spec: Ask }) {
-  const ref = useRef<HTMLDialogElement>(null);
+function Prompt({ spec }: { spec: Ask }) {
   const [text, setText] = useState(spec.input ?? '');
   const asksText = spec.input !== undefined;
-  useEffect(() => { ref.current?.showModal(); }, []);
   return (
-    <dialog ref={ref} className="dialog" aria-label={spec.title} onCancel={(e) => { e.preventDefault(); answer(null); }} onMouseDown={(e) => e.target === ref.current && answer(null)}>
+    <Dialog open onClose={() => answer(null)} fullWidth maxWidth="xs">
       <form onSubmit={(e) => { e.preventDefault(); if (!asksText || text.trim()) answer(asksText ? text.trim() : ''); }}>
-        <h3>{spec.title}</h3>
-        {spec.message && <p className="muted">{spec.message}</p>}
-        {asksText && <input autoFocus value={text} maxLength={120} aria-label={spec.title} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} />}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button type="button" className="btn ghost" autoFocus={!asksText} onClick={() => answer(null)}>Cancel</button>
-          <button className="btn" disabled={asksText && !text.trim()}>{spec.confirmLabel}</button>
-        </div>
+        <DialogTitle>{spec.title}</DialogTitle>
+        <DialogContent>
+          {spec.message && <DialogContentText>{spec.message}</DialogContentText>}
+          {asksText && <TextField autoFocus fullWidth value={text} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} slotProps={{ htmlInput: { maxLength: 120, 'aria-label': spec.title } }} />}
+        </DialogContent>
+        <DialogActions>
+          <Button color="inherit" autoFocus={!asksText} onClick={() => answer(null)}>Cancel</Button>
+          <Button type="submit" variant="contained" disabled={asksText && !text.trim()}>{spec.confirmLabel}</Button>
+        </DialogActions>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
 
@@ -66,15 +74,10 @@ export function UiHost() {
   }, []);
   return (
     <>
-      <div className="toasts" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.kind}`}>
-            <span>{t.text}</span>
-            <button className="btn ghost icon" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon name="close" size={14} /></button>
-          </div>
-        ))}
-      </div>
-      {ask && <Dialog spec={ask} />}
+      <Stack spacing={1} role="status" aria-live="polite" sx={{ position: 'fixed', left: '50%', top: 72, transform: 'translateX(-50%)', width: 'min(400px, calc(100vw - 32px))', zIndex: (t) => t.zIndex.snackbar }}>
+        {toasts.map((t) => <Alert key={t.id} severity={t.kind} elevation={4} onClose={() => dismiss(t.id)}>{t.text}</Alert>)}
+      </Stack>
+      {ask && <Prompt key={ask.id} spec={ask} />}
     </>
   );
 }
@@ -85,6 +88,6 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   componentDidCatch(error: unknown) { console.error(error); }
   render() {
     if (!this.state.failed) return this.props.children;
-    return <div className="notice"><b>Something went wrong on this screen.</b><span className="muted">Your saved work is safe.</span><button className="btn" onClick={() => location.reload()}>Reload</button></div>;
+    return <Notice><b>Something went wrong on this screen.</b><span>Your saved work is safe.</span><Button variant="contained" onClick={() => location.reload()}>Reload</Button></Notice>;
   }
 }

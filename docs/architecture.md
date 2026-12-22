@@ -129,3 +129,6 @@ and replaced by a generic message. In the browser, `api()` turns every failure i
 mistakes show under the form, other failures and successes are toasts, destructive actions ask first (`ui.tsx`).
 
 **Limits:** 10 failed logins per email per 15 minutes, and 10 AI requests per user per minute (`AI_PER_MINUTE`), counted in Redis.
+
+**Frontend layout:** `frontend/src/pages/` has one file per screen and panel, built with MUI components and one theme (`theme.ts`).
+The canvas is not MUI: `engine.ts` draws it on an HTML canvas, and `provider.ts` syncs it. React only renders the controls around it.

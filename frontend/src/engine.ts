@@ -442,7 +442,7 @@ export class Engine {
   };
 
   private onKey = (e: KeyboardEvent) => {
-    if (document.querySelector('dialog[open]')) return; // keys belong to the dialog, not the canvas
+    if (document.querySelector('[role="dialog"], [role="listbox"], [role="menu"]')) return; // keys belong to the popup, not the canvas
     if ((e.target as HTMLElement)?.tagName === 'TEXTAREA' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
     const mod = e.metaKey || e.ctrlKey;
     if (e.code === 'Space') { this.spaceDown = true; e.preventDefault(); }
