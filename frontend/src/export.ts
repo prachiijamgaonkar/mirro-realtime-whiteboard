@@ -1,4 +1,5 @@
 import type { Engine, Obj } from './engine';
+import { toast } from './ui';
 
 const download = (blob: Blob, name: string) => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -14,13 +15,13 @@ function bounds(objs: Obj[]) {
 }
 
 export function exportPNG(e: Engine, name = 'board') {
-  const objs = e.all(); if (!objs.length) return alert('Nothing to export');
+  const objs = e.all(); if (!objs.length) return toast.error('Nothing to export: the board is empty.');
   const b = bounds(objs); const scale = Math.min(2, 8000 / Math.max(b.w, b.h));
   e.renderExport(b, scale).toBlob((blob) => blob && download(blob, `${name}.png`), 'image/png');
 }
 
 export function exportPDF(e: Engine, name = 'board') {
-  const objs = e.all(); if (!objs.length) return alert('Nothing to export');
+  const objs = e.all(); if (!objs.length) return toast.error('Nothing to export: the board is empty.');
   const b = bounds(objs); const scale = Math.min(2, 4000 / Math.max(b.w, b.h));
   const canvas = e.renderExport(b, scale);
   const jpeg = atob(canvas.toDataURL('image/jpeg', 0.92).split(',')[1]);
@@ -43,7 +44,7 @@ export function exportPDF(e: Engine, name = 'board') {
 }
 
 export function exportSVG(e: Engine, name = 'board') {
-  const objs = e.all(); if (!objs.length) return alert('Nothing to export');
+  const objs = e.all(); if (!objs.length) return toast.error('Nothing to export: the board is empty.');
   const b = bounds(objs); const byId = new Map(objs.map((o) => [o.id, o]));
   const lines = (o: Obj, maxW: number) => e.wrapText(o.text || '', maxW, o.type === 'text' ? 18 : 16);
   const out: string[] = [];

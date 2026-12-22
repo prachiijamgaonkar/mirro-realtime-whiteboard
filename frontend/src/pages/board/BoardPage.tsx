@@ -4,6 +4,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import MinusIcon from '@mui/icons-material/Remove';
@@ -62,7 +63,7 @@ export function BoardPage({ id }: { id: string }) {
         e.px = 120; e.py = 100;
         (window as any).engine = e; // handy for debugging / tests
         setEng(e);
-      } catch (x: any) { setErr(x.message); }
+      } catch (x: any) { setErr(x.status === 403 ? "You don't have access to this board. Ask its owner for a new share link." : x.message); }
     })();
     return () => { dead = true; e?.destroy(); };
   }, [id]);
@@ -75,7 +76,15 @@ export function BoardPage({ id }: { id: string }) {
   }).catch(() => {});
   useEffect(() => { if (!eng) return; loadComments(); const t = setInterval(loadComments, 3000); return () => clearInterval(t); }, [eng]);
 
-  if (err) return <Notice><Alert severity="error">{err}</Alert><Button variant="contained" onClick={() => go('#/')}>Back</Button></Notice>;
+  if (err) return (
+    <Notice>
+      <Alert severity="error">{err}</Alert>
+      <Stack direction="row" spacing={1}>
+        <Button variant="outlined" onClick={() => location.reload()}>Try again</Button>
+        <Button variant="contained" onClick={() => go('#/')}>Go to your boards</Button>
+      </Stack>
+    </Notice>
+  );
 
   const canEdit = !!info && (info.role === 'owner' || info.role === 'editor');
   const canCommentNow = !!eng && eng.selection.size === 1 && info?.role !== 'viewer';

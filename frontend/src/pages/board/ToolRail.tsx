@@ -24,7 +24,7 @@ const TOOLS: [Tool, string, typeof SelectIcon][] = [
 
 function RailButton({ title, on, disabled, onClick, children }: { title: string; on?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <Tooltip title={title} placement="right">
+    <Tooltip title={title} placement="right" describeChild>
       <span>{/* a disabled button fires no events, so the tooltip needs this wrapper */}
         <IconButton aria-label={title} aria-pressed={on} disabled={disabled} onClick={onClick}
           sx={{ borderRadius: 2, p: 0.9, ...(on && { bgcolor: 'primary.main', color: '#fff', '&:hover': { bgcolor: 'primary.dark' } }) }}>{children}</IconButton>
