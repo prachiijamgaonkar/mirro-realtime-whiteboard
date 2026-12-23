@@ -162,6 +162,7 @@ app.post('/api/boards/:id/objects', async (req: any, reply) => {
   const live = await getDoc(req.params.id);
   const id = randomUUID();
   writeObject(live.doc, id, { w: 160, h: 120, text: '', x: 0, y: 0, ...b }, 'api');
+  await live.writeChain; // saved and published first, so a read on the other instance sees it
   return reply.code(201).send({ id });
 });
 
@@ -172,6 +173,7 @@ app.patch('/api/boards/:id/objects/:oid', async (req: any, reply) => {
   if (!objectsMap(live.doc).has(req.params.oid)) return reply.code(404).send({ error: 'not found' });
   if (req.body?.type && !OBJECT_TYPES.includes(req.body.type)) return reply.code(400).send({ error: 'invalid type' });
   writeObject(live.doc, req.params.oid, req.body ?? {}, 'api');
+  await live.writeChain;
   return { ok: true };
 });
 
@@ -180,6 +182,7 @@ app.delete('/api/boards/:id/objects/:oid', async (req: any, reply) => {
   if (!a || 'statusCode' in a) return;
   const live = await getDoc(req.params.id);
   live.doc.transact(() => objectsMap(live.doc).delete(req.params.oid), 'api');
+  await live.writeChain;
   return { ok: true };
 });
 
@@ -245,6 +248,7 @@ app.post('/api/boards/:id/versions/:vid/restore', async (req: any, reply) => {
       writeObject(live.doc, id, fields, 'restore');
     }
   }, 'restore');
+  await live.writeChain;
   return { ok: true };
 });
 
@@ -261,6 +265,7 @@ app.post('/internal/boards/:id/apply-ops', { preHandler: internalOnly }, async (
   const live = await getDoc(req.params.id);
   const { jobId, ops, by } = req.body;
   const created = applyAiOps(live.doc, jobId, ops, by, 'ai');
+  await live.writeChain;
   return { created };
 });
 
