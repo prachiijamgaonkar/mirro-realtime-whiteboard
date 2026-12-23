@@ -78,13 +78,14 @@ export function BoardPage({ id }: { id: string }) {
   }).catch(() => {});
   useEffect(() => { if (!eng) return; loadComments(); const t = setInterval(loadComments, 3000); return () => clearInterval(t); }, [eng]);
 
-  // a board created from a home-page template gets its content on first open
+  // a board created from a home-page template gets its content on first open, without waiting
+  // for the connection: it is an ordinary CRDT edit and syncs as soon as the socket is up
   useEffect(() => {
-    if (!eng || status !== 'online' || !canEditRole(info)) return;
+    if (!eng || !canEditRole(info)) return;
     const chosen = takeStarter(id);
     const t = TEMPLATES.find((x) => x.id === chosen);
-    if (t && !eng.stats.total) applyTemplate(eng, t);
-  }, [eng, status, info, id]);
+    if (t) applyTemplate(eng, t);
+  }, [eng, info, id]);
 
   if (err) return (
     <Notice>
