@@ -27,6 +27,24 @@
 | Postgres | Users, boards, roles, comments, jobs, and the board's updates and snapshots |
 | Redis | Job queue, and fan-out of updates and cursors between sync instances |
 
+## Data model
+
+**Inside a board (the CRDT document).** `objects: Y.Map<objectId, Y.Map<field, value>>` with fields such as
+`type, x, y, w, h, text, color, parent` (frame membership) and `from, to` (connectors). `aiBatches` records each AI edit.
+
+**In Postgres** (`shared/src/schema.sql`):
+
+```
+users ─┬─< workspace_members >─ workspaces ─< boards ─┬─< board_members >─ users
+       └─< auth_tokens                                ├─< board_updates    (append-only Yjs updates)
+                                                      ├─< board_snapshots  (compact state, named versions)
+                                                      ├─< comments         (on an object id; replies via parent_id)
+                                                      ├─< notifications
+                                                      └─< ai_jobs          (status, progress, result)
+```
+
+A person's role on a board comes from `workspace_members` and `board_members` (share links add the latter).
+
 ## 1. How the CRDT resolves a conflict
 
 The board is a single Yjs document. `objects` is a `Y.Map<objectId, Y.Map<field, value>>`: every
@@ -135,3 +153,19 @@ The canvas is not MUI: `engine.ts` draws it on an HTML canvas, and `provider.ts`
 
 **Email links:** password reset (1 hour) and address confirmation (2 days) use random single-use tokens; only their SHA-256 hash is stored.
 Links are built from `PUBLIC_URL`, never from request headers. A password change ends every older session. Confirmation is a reminder and blocks nothing, so automated signups keep working. Without `SMTP_URL` these features are hidden.
+
+**Read after write across instances:** the object REST hooks reply only after the change is in Postgres and published,
+so the next request sees it even if it lands on the other sync instance.
+
+## Trade-offs
+
+| Choice | What it gives | What it costs |
+|---|---|---|
+| Yjs rather than a custom protocol | proven merging, offline support | the stored format is binary, not queryable by SQL |
+| Whole board held in memory by each sync instance | fast reads and writes | memory grows with the number of open boards |
+| Append updates, compact later | cheap writes, fast loads | a compaction step with a 30 s safety window |
+| Own Canvas2D renderer | 2,000 objects stay smooth | text editing and hit-testing are our own code |
+| AI returns a list of operations, our code does layout | undoable, predictable, survives bad model output | the model cannot control exact placement |
+| Comments and notifications poll | simple | up to 4 s delay |
+| Role re-check on open sockets every 10 s | no cross-service signalling | revocation takes up to 10 s |
+| Roles checked in Postgres on every request | changes apply at once | one extra query per request |

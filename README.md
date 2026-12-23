@@ -11,7 +11,7 @@ turns text into diagrams, summarises the board and reviews system designs.
 - **Comments:** threads, @mentions, resolve, notifications.
 - **AI:** cluster, text to diagram, summary (async, undoable CRDT edits), critique (leaves comments). Voice to sticky notes.
 
-Docs: [architecture](docs/architecture.md) · [deployment guide](docs/deployment.md) · [walkthrough prep](docs/walkthrough.md).
+Docs: [architecture](ARCHITECTURE.md) · [deployment guide](docs/deployment.md) · [walkthrough prep](docs/walkthrough.md).
 
 ## Layout
 
@@ -22,7 +22,7 @@ backend/sync/      realtime sync server (Yjs), persistence, object REST hooks, v
 backend/worker/    async AI worker (BullMQ): LLM calls, layout, result delivery
 shared/            schema.sql, roles, auth tokens, board object model, AI edit applier (ops.ts)
 deploy/            Dockerfiles, nginx config, env template
-docs/              architecture notes
+docs/              deployment guide, walkthrough notes
 docker-compose.yml full stack: postgres, redis, api, 2x sync, worker, nginx + built frontend
 ```
 
@@ -80,10 +80,52 @@ npm test      # needs the api, sync and worker running (npm run dev:all, or the 
 |---|---|
 | `backend/sync` | stress: 12 editors + REST writers + clients dropping offline, nothing lost and all converge (also across 2 sync instances); 6 concurrent editors lose no edits; different fields of one object both survive; roles enforced on REST and WebSocket; offline edits merge; version save/restore; snapshot compaction and exact restore |
 | `backend/worker` | AI edit applies once, undo restores the exact prior state for any user, requester's `Y.UndoManager` undoes it in one step and syncs to a peer, server fallback applies it if the requester left, role checks, critique comments |
-| `backend/api` | comment permissions, mention and reply notifications, resolve/delete rules |
+| `backend/api` | comment permissions, mention and reply notifications, resolve/delete rules, error format, board rename/delete, rate limits, password reset and email confirmation |
 
 The sync suite can also be pointed at the docker stack (two sync instances behind nginx):
 `API_URL=http://localhost:8080 SYNC_URL=http://localhost:8080 npx tsx --test backend/sync/test/sync.test.ts`
+
+## Test logins
+
+Created by `node scripts/seed-demo.mjs <app URL>`. All share one workspace with a sample board.
+Password for all: `Mirro-demo-2026`
+
+| Email | Role |
+|---|---|
+| `owner@demo.mirro` | owner |
+| `editor@demo.mirro` | editor |
+| `commenter@demo.mirro` | commenter |
+| `viewer@demo.mirro` | viewer |
+
+## Feature status
+
+| Requirement | Status |
+|---|---|
+| M1 auth, workspaces, roles enforced on the server, share links | done |
+| M2 infinite canvas, shapes, stickies, text, connectors, frames, per-user undo/redo | done |
+| M3 CRDT sync, live cursors, concurrent editors, reconnect and offline merge | done |
+| M4 snapshot compaction, version history and restore, 2,000-object load under 2 s | done (timing measured on localhost) |
+| M5 comments, mentions, notifications | done |
+| M6 AI clustering, text to diagram, summary with action items; async, synced, undoable | done |
+| G1 export PNG/SVG/PDF, templates | done |
+| G2 smooth panning at 2,000 objects | done |
+| Bonus: voice to sticky notes, AI design critique, 2 sync instances over Redis | done |
+| Extra: password reset, email confirmation, pinch-to-zoom | done; email needs `SMTP_URL`, pinch only tested with simulated touches |
+
+## AI usage log
+
+**In the product:** Gemini or Claude does clustering, diagrams, summaries and design critique. It returns structured
+data only; placement, undo and permissions are ordinary code.
+
+**In building it:** the code was written with Claude Code (an AI coding agent), directed and tried out by me.
+
+| Date | AI helped with | What I did and how it was checked |
+|---|---|---|
+| 21 Dec | sync server, API, canvas, AI worker, comments, export, restructure, Docker | chose the split into frontend, backend and shared folders; automated sync, worker and API tests |
+| 22 Dec | deployment scripts, Gemini support, roles UI, error handling, move to MUI, password reset, pinch-to-zoom, templates | asked for a component library, standard errors and popups, and a fuller home page; screens checked in a browser |
+| 23 Dec | read-after-write fix across the two sync instances, template timing fix | checked voice notes with a real microphone; end-to-end run of roles, share links, versions, AI and 2,000 objects |
+
+What broke and how it was fixed is in [the walkthrough notes](docs/walkthrough.md).
 
 ## Known limitations
 

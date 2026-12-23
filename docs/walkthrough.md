@@ -1,7 +1,7 @@
 # Walkthrough prep
 
 A 20-minute code walkthrough. Know these files; every answer points at real code. Read
-[architecture.md](architecture.md) first: it is the long-form answer to the three guaranteed questions.
+[ARCHITECTURE.md](../ARCHITECTURE.md) first: it is the long-form answer to the three guaranteed questions.
 
 ## The map (what to open, in order)
 
@@ -58,6 +58,10 @@ load. *(Show: comment above `load` in `docs.ts`; the early-message queue in `onC
 client's first message could arrive while the server was still loading the board, and was dropped, so that
 client never saw existing objects. Fixed by attaching the handler first and queueing messages.
 
+**What else broke?** Creating an object over REST and reading it at once sometimes returned old data (about 3 in
+200): the reply went out before the change was saved and published to the other sync instance. Fixed by awaiting
+the write before replying (`backend/sync/src/index.ts`); 0 in 200 afterwards.
+
 **How is 2,000-object performance achieved?** One `<canvas>`, viewport culling, text/shadows skipped at low
 zoom, a cached sorted object list rebuilt only when the doc changes. ~0.3–5 ms per frame; a cold load of a
 2,000-object board is ~0.2–0.6 s (localhost, production build).
@@ -71,7 +75,7 @@ failed jobs surface a message instead of hanging. *(Tests: clustering keeps ever
 clearly.)*
 
 **What would you improve with more time?** Push-based comments; per-object z-order editing UI; image
-objects; presence-aware locking hints; end-to-end browser tests (Playwright); rate limiting on AI jobs.
+objects; presence-aware locking hints; end-to-end browser tests (Playwright).
 
 ## Demo script (≈5 min)
 
