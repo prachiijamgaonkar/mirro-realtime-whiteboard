@@ -7,6 +7,7 @@ import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { Redis } from 'ioredis';
 import {
   config, pool, boardRole, canEdit, verifyToken, bearer, listObjects, writeObject, objectsMap, readObject,
   OBJECT_TYPES, type Role,
@@ -17,6 +18,15 @@ import { getDoc, releaseIfIdle } from './docs.ts';
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
+const MSG_REVOKED = 4; // "your access changed, reload": a normal data frame, which proxies always deliver
+
+// the API publishes here when someone's access changes, so open sockets are re-checked at once
+const access = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
+const rechecks = new Map<() => void, string>(); // one per open socket -> its user id
+access.on('message', (_channel, uid) => {
+  for (const [check, owner] of rechecks) if (uid === '*' || uid === owner) check();
+});
+access.subscribe('mirro:access').catch((e) => console.error('access subscribe failed:', e.message));
 
 const app = Fastify({ logger: false, bodyLimit: 10 * 1024 * 1024 });
 useStandardErrors(app); // every error is { error: string }
@@ -61,10 +71,22 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
   const writable = canEdit(role); // enforced here, on the server, per connection
   live.conns.add(ws);
   // roles can change while a socket is open: re-check, and close so the client reconnects with the new one
-  const recheck = setInterval(async () => {
-    try { if ((await verifyToken(token)) !== uid || (await boardRole(uid, boardId)) !== role) ws.close(4003, 'role changed or board deleted'); } catch { /* database hiccup: try again */ }
-  }, 10_000);
-  ws.on('close', () => clearInterval(recheck));
+  let revoked = false;
+  const revoke = () => {
+    revoked = true; // nothing more is accepted from this socket
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const e = encoding.createEncoder();
+    encoding.writeVarUint(e, MSG_REVOKED);
+    ws.send(encoding.toUint8Array(e));
+    ws.close(4003, 'role changed or board deleted');
+    setTimeout(() => ws.terminate(), 1000).unref(); // don't wait 30 s for a close reply that may never arrive
+  };
+  const check = async () => {
+    try { if ((await verifyToken(token)) !== uid || (await boardRole(uid, boardId)) !== role) revoke(); } catch { /* database hiccup: try again */ }
+  };
+  rechecks.set(check, uid);
+  const recheck = setInterval(check, 10_000); // backstop if the Redis notice is missed
+  ws.on('close', () => { clearInterval(recheck); rechecks.delete(check); });
   const controlled = new Set<number>(); // awareness client ids owned by this socket
 
   const send = (buf: Uint8Array) => ws.readyState === WebSocket.OPEN && ws.send(buf);
@@ -91,6 +113,7 @@ async function onConnection(ws: WebSocket, boardId: string, uid: string, role: R
   live.awareness.on('update', onAwareness);
 
   handle = (data: ArrayBuffer) => {
+    if (revoked) return;
     try {
       const dec = decoding.createDecoder(new Uint8Array(data));
       const type = decoding.readVarUint(dec);

@@ -11,6 +11,9 @@ turns text into diagrams, summarises the board and reviews system designs.
 - **Comments:** threads, @mentions, resolve, notifications.
 - **AI:** cluster, text to diagram, summary (async, undoable CRDT edits), critique (leaves comments). Voice to sticky notes.
 
+**Live demo:** https://mirro-ke6z.onrender.com (test logins below). It runs on a free plan with one sync
+instance, so it can be slow under heavy load.
+
 Docs: [architecture](ARCHITECTURE.md) · [deployment guide](docs/deployment.md) · [walkthrough prep](docs/walkthrough.md).
 
 ## Layout

@@ -96,6 +96,8 @@ export class Provider {
         if (encoding.length(reply) > 1) this.send(reply);
       } else if (type === 1) {
         awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(dec), this);
+      } else if (type === 4) {
+        location.reload(); // access changed: the server sends this just before closing
       }
     };
     ws.onclose = (ev) => {

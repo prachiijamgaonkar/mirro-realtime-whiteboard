@@ -172,8 +172,13 @@ test('removing a member closes their open websocket (code 4003)', async () => {
   const sock = new WebSocket(`${SYNC.replace('http', 'ws')}/sync/${board}?token=${other.token}`);
   await new Promise((r, j) => { sock.on('open', r); sock.on('error', j); });
   const closed = new Promise<number>((r) => sock.on('close', (code) => r(code)));
+  let told = false;
+  sock.on('message', (d: Buffer) => { if (d[0] === 4) told = true; });
+  const started = Date.now();
   await fetch(`${API}/api/workspaces/${ws}/members/${other.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${owner.token}` } });
   assert.equal(await closed, 4003);
+  assert.ok(told, 'the browser is also told in a normal message');
+  assert.ok(Date.now() - started < 3000, 'disconnected at once, not on the 10 s timer');
 });
 
 after(() => setTimeout(() => process.exit(0), 100));

@@ -35,6 +35,10 @@ async function bump(key: string, seconds: number) {
   return n;
 }
 
+/** Tells every sync instance to re-check open sockets now ('*' = everyone), instead of waiting for its timer. */
+const accessChanged = (uid: string) =>
+  limits.publish('mirro:access', uid).catch((e) => console.error('access notice failed:', e.message));
+
 // ---------------------------------------------------------------- emailed links (verify address, reset password)
 type LinkKind = 'reset' | 'verify';
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
@@ -162,6 +166,7 @@ app.delete('/api/workspaces/:id/members/:uid', needAuth, async (req: any, reply)
   await pool.query('DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [id, uid]);
   // board-level grants inside this workspace go too, otherwise removal would not remove access
   await pool.query('DELETE FROM board_members WHERE user_id=$2 AND board_id IN (SELECT id FROM boards WHERE workspace_id=$1)', [id, uid]);
+  await accessChanged(uid);
   return { ok: true };
 });
 
@@ -179,6 +184,7 @@ app.post('/api/workspaces/:id/members', needAuth, async (req: any, reply) => {
   );
   // a new workspace role replaces older per-board grants, so lowering someone really lowers them
   await pool.query(`DELETE FROM board_members WHERE user_id=$2 AND role<>'owner' AND board_id IN (SELECT id FROM boards WHERE workspace_id=$1)`, [req.params.id, u.rows[0].id]);
+  await accessChanged(u.rows[0].id);
   return { ok: true };
 });
 
@@ -228,6 +234,7 @@ app.patch('/api/boards/:id', needAuth, async (req: any, reply) => {
 app.delete('/api/boards/:id', needAuth, async (req: any, reply) => {
   if ((await boardRole(req.uid, req.params.id)) !== 'owner') return reply.code(403).send({ error: 'only owners can delete a board' });
   await pool.query('DELETE FROM boards WHERE id=$1', [req.params.id]);
+  await accessChanged('*');
   return { ok: true };
 });
 
@@ -236,6 +243,7 @@ app.delete('/api/boards/:id/members/:uid', needAuth, async (req: any, reply) => 
   if ((await boardRole(req.uid, req.params.id)) !== 'owner') return reply.code(403).send({ error: 'only owners can remove people' });
   const r = await pool.query(`DELETE FROM board_members WHERE board_id=$1 AND user_id=$2 AND role<>'owner'`, [req.params.id, req.params.uid]);
   if (!r.rowCount) return reply.code(404).send({ error: 'this person has no removable access to the board' });
+  await accessChanged(req.params.uid);
   return { ok: true };
 });
 
