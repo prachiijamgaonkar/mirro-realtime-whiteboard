@@ -136,6 +136,7 @@ data only; placement, undo and permissions are ordinary code.
 | 21 Dec | sync server, API, canvas, AI worker, comments, export, restructure, Docker | chose the split into frontend, backend and shared folders; automated sync, worker and API tests |
 | 22 Dec | deployment scripts, Gemini support, roles UI, error handling, move to MUI, password reset, pinch-to-zoom, templates | asked for a component library, standard errors and popups, and a fuller home page; screens checked in a browser |
 | 23 Dec | read-after-write fix across the two sync instances, template timing fix | checked voice notes with a real microphone; end-to-end run of roles, share links, versions, AI and 2,000 objects |
+| 25 Dec | Render deployment, email setup, disconnecting removed members, home page header and logout menu, phone layout, voice language, cursor labels, AI diagram layout | checked on the live site: email delivery, voice notes, two windows side by side, exported files, AI features |
 
 What broke and how it was fixed is in [the walkthrough notes](docs/walkthrough.md).
 
