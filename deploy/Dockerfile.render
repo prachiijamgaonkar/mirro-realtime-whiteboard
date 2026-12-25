@@ -1,0 +1,27 @@
+# Everything in one container, for hosts that give a single web service (Render free tier):
+# nginx + api + 2x sync + worker. Postgres and Redis are external. docker-compose.yml is the multi-container setup.
+FROM node:22-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY shared/package.json shared/
+COPY backend/api/package.json backend/api/
+COPY backend/sync/package.json backend/sync/
+COPY backend/worker/package.json backend/worker/
+COPY frontend/package.json frontend/
+RUN npm ci --ignore-scripts && npm rebuild esbuild
+COPY shared shared
+COPY backend backend
+COPY frontend frontend
+COPY deploy/build-server.mjs deploy/
+RUN npm run build && node deploy/build-server.mjs
+
+FROM node:22-slim
+RUN apt-get update && apt-get install -y --no-install-recommends nginx && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/default \
+ && sed -i 's/^worker_processes .*/worker_processes 1;/' /etc/nginx/nginx.conf \
+ && ln -sf /dev/stdout /var/log/nginx/access.log && ln -sf /dev/stderr /var/log/nginx/error.log
+WORKDIR /app
+COPY --from=build /app/out ./
+COPY --from=build /app/frontend/dist /usr/share/nginx/html
+COPY deploy/nginx.conf deploy/start-single.sh ./
+ENV NODE_ENV=production PORT=10000
+CMD ["bash", "start-single.sh"]

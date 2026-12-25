@@ -52,6 +52,15 @@ docker compose --env-file deploy/prod.env up -d --build
 nginx on `WEB_PORT` (default 80) serves the frontend and routes `/sync/*` and the object/version
 REST endpoints to the two sync instances, and everything else under `/api` to the API.
 
+## Deploy on Render (free) with Neon
+
+`render.yaml` creates one web service (nginx, API, sync and worker in one container, `deploy/Dockerfile.render`) and a
+Key Value store for Redis. Create a Postgres project on [Neon](https://neon.com), then in Render choose **New → Blueprint**,
+pick this repository, and paste the Neon connection string and a `GEMINI_API_KEY` when asked.
+
+The free instance has very little processor, so it runs one sync server (`SYNC_INSTANCES=2` for two; `docker-compose.yml`
+always runs two) and sleeps after 15 idle minutes unless something requests `/health`.
+
 ## Deploy to a server
 
 `sudo bash deploy/setup-server.sh [domain]` on a fresh Ubuntu VPS. Full guide: [docs/deployment.md](docs/deployment.md).

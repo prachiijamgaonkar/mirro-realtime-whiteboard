@@ -169,3 +169,5 @@ so the next request sees it even if it lands on the other sync instance.
 | Comments and notifications poll | simple | up to 4 s delay |
 | Role re-check on open sockets every 10 s | no cross-service signalling | revocation takes up to 10 s |
 | Roles checked in Postgres on every request | changes apply at once | one extra query per request |
+
+**Batched writes:** edits that arrive while a database write is running are merged into one update row and one Redis message.

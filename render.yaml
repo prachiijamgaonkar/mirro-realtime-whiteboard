@@ -1,0 +1,31 @@
+# Render Blueprint: one free web service running the whole app, plus a free Key Value (Redis).
+# Postgres is external (Neon): paste its connection string when Render asks for DATABASE_URL.
+services:
+  - type: web
+    name: mirro
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: mirro-redis, property: connectionString }
+      - key: JWT_SECRET
+        generateValue: true
+      - key: INTERNAL_KEY
+        generateValue: true
+      - key: ENABLE_EVAL
+        value: "1"
+
+  - type: keyvalue
+    name: mirro-redis
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

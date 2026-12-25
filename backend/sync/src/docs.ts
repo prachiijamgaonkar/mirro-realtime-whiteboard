@@ -27,6 +27,7 @@ export interface LiveDoc {
   updatesSinceSnapshot: number;
   lastUpdateId: number;
   writeChain: Promise<unknown>; // serialises DB writes so ids stay ordered
+  pending: Uint8Array[]; // updates waiting for the next write
 }
 
 const docs = new Map<string, Promise<LiveDoc>>();
@@ -69,15 +70,21 @@ async function load(boardId: string): Promise<LiveDoc> {
   const doc = new Y.Doc();
   const awareness = new awarenessProtocol.Awareness(doc);
   awareness.setLocalState(null); // the server itself is not a participant
-  const live: LiveDoc = { id: boardId, doc, awareness, conns: new Set(), updatesSinceSnapshot: 0, lastUpdateId: 0, writeChain: Promise.resolve() };
+  const live: LiveDoc = { id: boardId, doc, awareness, conns: new Set(), updatesSinceSnapshot: 0, lastUpdateId: 0, writeChain: Promise.resolve(), pending: [] };
 
   doc.on('update', (update: Uint8Array, origin: unknown) => {
     if (origin === 'load' || origin === 'redis') return; // loaded from DB / persisted by the originating instance
+    live.pending.push(update);
+    if (live.pending.length > 1) return; // a write is already queued and will take this one too
     live.writeChain = live.writeChain.then(async () => {
-      const r = await pool.query(`INSERT INTO board_updates(board_id, update) VALUES ($1,$2) RETURNING id`, [boardId, Buffer.from(update)]);
+      // everything that arrived while the previous write was running becomes one row and one message
+      const batch = live.pending.splice(0);
+      const merged = batch.length === 1 ? batch[0] : Y.mergeUpdates(batch);
+      const r = await pool.query(`INSERT INTO board_updates(board_id, update) VALUES ($1,$2) RETURNING id`, [boardId, Buffer.from(merged)]);
       live.lastUpdateId = Math.max(live.lastUpdateId, Number(r.rows[0].id));
-      await publish(`mirro:doc:${boardId}`, update); // publish only AFTER it is durable
-      if (++live.updatesSinceSnapshot >= COMPACT_AFTER) await compact(live);
+      await publish(`mirro:doc:${boardId}`, merged); // publish only AFTER it is durable
+      live.updatesSinceSnapshot += batch.length;
+      if (live.updatesSinceSnapshot >= COMPACT_AFTER) await compact(live);
     }).catch((e) => console.error('persist failed', e));
   });
   awareness.on('update', ({ added, updated, removed }: any, origin: unknown) => {
@@ -131,7 +138,13 @@ export async function compact(live: LiveDoc) {
       [live.id, live.lastUpdateId],
     );
     const upTo = Number(cut.rows[0]?.id ?? 0);
-    if (!upTo) { await client.query('ROLLBACK'); return; }
+    if (!upTo) {
+      // nothing old enough. If nothing is left at all (another instance folded it), stop asking.
+      const left = await client.query('SELECT 1 FROM board_updates WHERE board_id=$1 AND id<=$2 LIMIT 1', [live.id, live.lastUpdateId]);
+      if (!left.rowCount) live.updatesSinceSnapshot = 0;
+      await client.query('ROLLBACK');
+      return;
+    }
     const state = Y.encodeStateAsUpdate(live.doc);
     await client.query(`INSERT INTO board_snapshots(board_id,state,up_to_update_id,kind) VALUES ($1,$2,$3,'compact')`, [live.id, Buffer.from(state), upTo]);
     await client.query(`DELETE FROM board_updates WHERE board_id=$1 AND id<=$2`, [live.id, upTo]);

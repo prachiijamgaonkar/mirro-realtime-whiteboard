@@ -80,14 +80,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
 
   // Fallback: if the requester's browser never claimed a ready result, apply it server-side.
+  // Only look while a result can be waiting: an idle app must not query the database (free hosts pause it).
+  let lastJob = Date.now();
+  w.on('active', () => { lastJob = Date.now(); });
+  w.on('completed', () => { lastJob = Date.now(); });
   setInterval(async () => {
+    if (Date.now() - lastJob > 90_000) return;
     const { rows } = await pool.query(
       `UPDATE ai_jobs SET status='applied', applied_by='server' WHERE status='ready' AND ready_at < now() - interval '20 seconds' RETURNING id, board_id, user_id, result`,
     );
     for (const j of rows) {
       const u = (await pool.query('SELECT id,name FROM users WHERE id=$1', [j.user_id])).rows[0];
       const r = await fetch(`${config.syncInternalUrl}/internal/boards/${j.board_id}/apply-ops`, { method: 'POST', headers: H, body: JSON.stringify({ jobId: j.id, ops: j.result.ops, by: u }) });
-      if (!r.ok) await pool.query(`UPDATE ai_jobs SET status='ready', applied_by=NULL WHERE id=$1`, [j.id]); // retry next tick
+      if (!r.ok) { // retry next tick
+        lastJob = Date.now();
+        await pool.query(`UPDATE ai_jobs SET status='ready', applied_by=NULL WHERE id=$1`, [j.id]);
+      }
     }
   }, 5000);
   console.log(`ai worker running (${providerName()})`);
