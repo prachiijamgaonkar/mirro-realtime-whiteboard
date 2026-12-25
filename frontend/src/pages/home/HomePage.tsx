@@ -64,7 +64,7 @@ export function HomePage() {
     <>
       <Header name={me?.name} email={me?.email} onOpenBoard={(bid) => go(`#/b/${bid}`)} onLogout={() => { setToken(null); location.reload(); }} />
       <Container maxWidth="lg" sx={{ py: 4 }}>
-        {mail && me && !me.email_verified && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={resend}>Send again</Button>}>Please confirm your email: we sent a link to {me.email}.</Alert>}
+        {mail && me && !me.email_verified && !me.email.endsWith('@demo.mirro') && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={resend}>Send again</Button>}>Please confirm your email: we sent a link to {me.email}.</Alert>}
         <Typography variant="h4" component="h1">{me ? `Welcome, ${me.name.split(' ')[0]}` : 'Welcome'}</Typography>
         <Typography sx={{ color: 'text.secondary', mt: 0.5 }}>Plan, sketch and decide together, live. Start from a template or a blank board.</Typography>
         {canCreate && <Starters onPick={newBoard} />}
