@@ -4,11 +4,18 @@ export type VoiceState = 'idle' | 'listening' | 'error';
 
 export const voiceSupported = () => !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
+/** A browser set to (usually default) US or UK English in India is heard far better as Indian English. */
+function voiceLang() {
+  const lang = navigator.language || 'en-US';
+  const inIndia = ['Asia/Kolkata', 'Asia/Calcutta'].includes(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return inIndia && lang.startsWith('en') ? 'en-IN' : lang;
+}
+
 export function startVoice(onNote: (text: string) => void, onState: (s: VoiceState, msg?: string) => void) {
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SR) { onState('error', 'Voice input is not supported in this browser. Try Chrome, Edge or Safari.'); return () => {}; }
   const rec = new SR();
-  rec.continuous = true; rec.interimResults = false; rec.lang = navigator.language || 'en-US';
+  rec.continuous = true; rec.interimResults = false; rec.lang = voiceLang();
   let wantOn = true;
   rec.onresult = (ev: any) => {
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
