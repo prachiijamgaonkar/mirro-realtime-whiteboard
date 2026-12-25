@@ -27,6 +27,8 @@ import { TopBar } from './TopBar';
 export type PanelName = '' | 'share' | 'history' | 'ai' | 'comments' | 'export';
 
 const floating = { position: 'absolute', zIndex: 12 } as const;
+// phones: below the top bar, clear of the toolbar and bottom bars; larger screens: bottom left
+const voiceNotice = { ...floating, top: { xs: 68, md: 'auto' }, bottom: { xs: 'auto', md: 72 }, left: { xs: 72, md: 12 }, right: { xs: 12, md: 'auto' } } as const;
 const canEditRole = (info: any) => !!info && (info.role === 'owner' || info.role === 'editor');
 
 export function BoardPage({ id }: { id: string }) {
@@ -131,8 +133,8 @@ export function BoardPage({ id }: { id: string }) {
         </Box>
       )}
       {status === 'offline' && <Alert severity="warning" role="status" sx={{ ...floating, top: 68, left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100vw - 90px)' }}>You are offline. Changes are kept here and will sync when the connection returns.</Alert>}
-      {voice.state === 'listening' && <Alert severity="info" sx={{ ...floating, bottom: 72, left: 12 }}>Listening… each phrase becomes a sticky note</Alert>}
-      {voice.state === 'error' && <Alert severity="error" onClose={() => setVoice({ state: 'idle' })} sx={{ ...floating, bottom: 72, left: 12 }}>{voice.msg}</Alert>}
+      {voice.state === 'listening' && <Alert severity="info" sx={voiceNotice}>Listening… each phrase becomes a sticky note</Alert>}
+      {voice.state === 'error' && <Alert severity="error" onClose={() => setVoice({ state: 'idle' })} sx={voiceNotice}>{voice.msg}</Alert>}
 
       {panel === 'comments' && <CommentPanel id={id} objectId={commentObj} eng={eng} comments={comments} members={members} me={me} role={info?.role} reload={loadComments} onPick={setCommentObj} onClose={close} />}
       {panel === 'export' && eng && <ExportPanel eng={eng} name={info?.board.name} canEdit={canEdit} onClose={close} />}

@@ -20,7 +20,7 @@ export function SelectionBar({ eng }: { eng: Engine }) {
   const notes = sel.some((o) => o.type === 'sticky'), shapes = sel.some((o) => o.type === 'rect' || o.type === 'ellipse');
   const colors = notes ? NOTE_COLORS : shapes ? SHAPE_COLORS : [];
   return (
-    <Paper elevation={3} data-testid="selection-bar" sx={{ position: 'absolute', left: '50%', bottom: { xs: 66, md: 12 }, transform: 'translateX(-50%)', zIndex: 10, px: 1, py: 0.5 }}>
+    <Paper elevation={3} data-testid="selection-bar" sx={{ position: 'absolute', left: '50%', bottom: { xs: 66, md: 12 }, transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100% - 16px)', overflowX: 'auto', zIndex: 10, px: 1, py: 0.5 }}>
       <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
         {colors.map((c) => <ButtonBase key={c} aria-label={`Colour ${c}`} onClick={() => eng.recolor(c)} sx={{ width: 22, height: 22, borderRadius: '50%', bgcolor: c, border: '1px solid rgba(0,0,0,.18)' }} />)}
         {colors.length > 0 && <Divider orientation="vertical" flexItem />}

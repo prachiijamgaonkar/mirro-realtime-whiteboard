@@ -37,7 +37,7 @@ type Props = { tool: Tool; canEdit: boolean; canComment: boolean; listening: boo
 
 export function ToolRail({ tool, canEdit, canComment, listening, onTool, onVoice, onComment, onUndo, onRedo }: Props) {
   return (
-    <Paper elevation={3} sx={{ position: 'absolute', left: 12, top: 68, zIndex: 10, p: 0.5, display: 'flex', flexDirection: 'column', gap: 0.25, maxHeight: 'calc(100vh - 136px)', overflowY: 'auto' }}>
+    <Paper elevation={3} sx={{ position: 'absolute', left: 12, top: 68, zIndex: 10, p: 0.5, display: 'flex', flexDirection: 'column', gap: 0.25, maxHeight: 'calc(100% - 136px)', overflowY: 'auto' }}>
       {TOOLS.map(([t, title, Icon]) => <RailButton key={t} title={title} on={tool === t} disabled={!canEdit && t !== 'select' && t !== 'hand'} onClick={() => onTool(t)}><Icon fontSize="small" /></RailButton>)}
       <Divider />
       <RailButton title={listening ? 'Stop voice notes' : 'Voice notes: each phrase becomes a sticky note'} on={listening} disabled={!canEdit} onClick={onVoice}><MicIcon fontSize="small" /></RailButton>

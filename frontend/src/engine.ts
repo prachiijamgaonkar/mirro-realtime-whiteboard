@@ -214,11 +214,22 @@ export class Engine {
     const a = this.viewAnchor(); const W = 180, H = 180, G = 20; const objs = this.all().filter((o) => o.type !== 'connector');
     const free = (x: number, y: number) => !objs.some((o) => o.x < x + W && o.x + o.w > x && o.y < y + H && o.y + o.h > y);
     let k = 0, x = a.x, y = a.y;
-    for (; k < 400; k++) { x = a.x + (k % 4) * (W + G); y = a.y + Math.floor(k / 4) * (H + G); if (free(x, y)) break; }
+    // as many columns as the screen can show (a phone fits one), at most four
+    const cols = Math.min(4, Math.max(1, Math.floor(((this.canvas.clientWidth - 110 - this.rightInset) / this.zoom + G) / (W + G))));
+    for (; k < 400; k++) { x = a.x + (k % cols) * (W + G); y = a.y + Math.floor(k / cols) * (H + G); if (free(x, y)) break; }
     this.undo.stopCapturing();
     const id = this.create('sticky', x, y, W, H, { text });
     this.undo.stopCapturing();
+    this.keepVisible(x, y, W, H);
     return id;
+  }
+  /** Scroll just enough that a newly added object is not off screen. */
+  private keepVisible(x: number, y: number, w: number, h: number) {
+    const over = (y + h) * this.zoom + this.py - (this.canvas.clientHeight - 140); // 140: bottom bars
+    const right = (x + w) * this.zoom + this.px - (this.canvas.clientWidth - this.rightInset - 8);
+    if (over <= 0 && right <= 0) return;
+    this.py -= Math.max(0, over); this.px -= Math.max(0, right);
+    this.invalidate(); this.onViewport();
   }
 
   // ------------------------------------------------------------ AI edits
