@@ -79,6 +79,21 @@ test('diagram: connectors reference real node ids; layout is left-to-right', () 
   undoAiBatch(doc, 'd', 'x'); assert.equal(notes(doc).length, 0);
 });
 
+test('diagram: a flow with a loop stays compact and no connector runs through a box', () => {
+  const labels = ['User', 'Login Page', 'Auth Service', 'Check Credentials', 'Dashboard', 'Login Error', 'Reset Request', 'Email Service', 'New Password Form'];
+  const links = [[0, 1], [1, 2], [2, 3], [3, 4], [3, 5], [5, 6], [6, 7], [7, 8], [8, 1]];
+  const ops = diagramOps({ nodes: labels.map((label, i) => ({ id: `${i}`, label })), edges: links.map(([a, b]) => ({ from: `${a}`, to: `${b}` })) }, { x: 0, y: 0 });
+  const boxes = ops.create.filter((c) => c.type !== 'connector');
+  assert.equal(boxes[1].x - boxes[0].x, boxes[2].x - boxes[1].x, 'the loop does not open a gap after the first node');
+  for (const [a, b] of links) for (const [i, box] of boxes.entries()) {
+    if (i === a || i === b) continue;
+    for (let t = 0; t <= 1; t += 0.002) {
+      const x = boxes[a].x! + 100 + (boxes[b].x! - boxes[a].x!) * t, y = boxes[a].y! + 40 + (boxes[b].y! - boxes[a].y!) * t;
+      assert.ok(!(x > box.x! && x < box.x! + 200 && y > box.y! && y < box.y! + 80), `${labels[a]} -> ${labels[b]} runs through ${labels[i]}`);
+    }
+  }
+});
+
 test('summary: frame with summary and action stickies, all inside the frame', () => {
   const ops = summaryOps('Short summary.', ['Do A', 'Do B', 'Do C', 'Do D'], [{ id: 'a', type: 'sticky', x: 0, y: 0, w: 100, h: 100 }]);
   const frame = ops.create.find((c) => c.type === 'frame')!;

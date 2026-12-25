@@ -38,28 +38,66 @@ export function clusterOps(notes: Obj[], themes: Theme[]): AiOps {
   return { kind: 'cluster', label: `Clustered ${notes.length} notes into ${groups.length} themes`, create, update };
 }
 
+/** Pick a row for each box so that no connector runs through another box. */
+function placeRows(ids: string[], rank: Map<string, number>, edges: { from: string; to: string }[], stretch: number, bw: number, bh: number) {
+  const row = new Map<string, number>();
+  const used = new Map<number, number>();
+  for (const id of ids) { const r = rank.get(id)!; row.set(id, used.get(r) ?? 0); used.set(r, (used.get(r) ?? 0) + 1); }
+  // does the segment between two box centres pass through the box of a third?
+  const hits = (e: { from: string; to: string }, id: string) => {
+    if (id === e.from || id === e.to) return false;
+    const x0 = rank.get(e.from)!, y0 = row.get(e.from)!, dx = rank.get(e.to)! - x0, dy = row.get(e.to)! - y0;
+    let lo = 0, hi = 1;
+    for (const [p, d, c, half] of [[x0, dx, rank.get(id)!, bw / 2], [y0, dy, row.get(id)!, bh / 2]]) {
+      if (!d) { if (Math.abs(p - c) >= half) return false; continue; }
+      const t1 = (c - half - p) / d, t2 = (c + half - p) / d;
+      lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+    }
+    return lo < hi;
+  };
+  const cost = () => {
+    let total = 0;
+    for (const e of edges) {
+      for (const id of ids) if (hits(e, id)) total += 1000;
+      total += Math.hypot((rank.get(e.to)! - rank.get(e.from)!) * stretch, row.get(e.to)! - row.get(e.from)!);
+    }
+    return total;
+  };
+  for (let pass = 0; pass < 6; pass++) {
+    for (const id of ids) {
+      let best = row.get(id)!, bestCost = cost();
+      for (const slot of [0, 1, -1, 2, -2, 3, -3]) {
+        if (ids.some((o) => o !== id && rank.get(o) === rank.get(id) && row.get(o) === slot)) continue;
+        row.set(id, slot);
+        const c = cost();
+        if (c < bestCost) { best = slot; bestCost = c; }
+      }
+      row.set(id, best);
+    }
+  }
+  return row;
+}
+
 /** Nodes/edges -> layered left-to-right layout with connectors. */
 export function diagramOps(d: Diagram, anchor: { x: number; y: number }): AiOps {
   const ids = new Set(d.nodes.map((n) => n.id));
   const edges = d.edges.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to);
+  // loop edges ("back to login") must not push columns further right, so rank without them
+  const open = new Set<string>(), done = new Set<string>(), loops = new Set<object>();
+  const walk = (id: string) => {
+    open.add(id);
+    for (const e of edges) if (e.from === id) { if (open.has(e.to)) loops.add(e); else if (!done.has(e.to)) walk(e.to); }
+    open.delete(id); done.add(id);
+  };
+  for (const n of d.nodes) if (!done.has(n.id)) walk(n.id);
   const rank = new Map(d.nodes.map((n) => [n.id, 0]));
-  for (let pass = 0; pass < d.nodes.length; pass++) { // longest-path ranking; bounded passes tolerate cycles
-    let changed = false;
-    for (const e of edges) if (rank.get(e.to)! < rank.get(e.from)! + 1 && rank.get(e.from)! < d.nodes.length) { rank.set(e.to, rank.get(e.from)! + 1); changed = true; }
-    if (!changed) break;
+  for (let pass = 0; pass < d.nodes.length; pass++) { // longest-path ranking
+    for (const e of edges) if (!loops.has(e)) rank.set(e.to, Math.max(rank.get(e.to)!, rank.get(e.from)! + 1));
   }
-  const layers = new Map<number, string[]>();
-  for (const n of d.nodes) layers.set(rank.get(n.id)!, [...(layers.get(rank.get(n.id)!) ?? []), n.id]);
-  const W = 200, H = 80, GX = 130, GY = 50;
-  const tallest = Math.max(...[...layers.values()].map((l) => l.length));
-  const create: AiCreate[] = [];
-  for (const [r, list] of layers) {
-    const colH = list.length * H + (list.length - 1) * GY, full = tallest * H + (tallest - 1) * GY;
-    list.forEach((id, i) => {
-      const n = d.nodes.find((x) => x.id === id)!;
-      create.push({ tempId: id, type: n.shape === 'ellipse' ? 'ellipse' : 'rect', x: anchor.x + r * (W + GX), y: anchor.y + (full - colH) / 2 + i * (H + GY), w: W, h: H, text: n.label, color: '#e8eaff' });
-    });
-  }
+  const W = 200, H = 80, GX = 130, GY = 60;
+  const row = placeRows(d.nodes.map((n) => n.id), rank, edges, (W + GX) / (H + GY), W / (W + GX), H / (H + GY));
+  const top = Math.min(...row.values());
+  const create: AiCreate[] = d.nodes.map((n) => ({ tempId: n.id, type: n.shape === 'ellipse' ? 'ellipse' : 'rect', x: anchor.x + rank.get(n.id)! * (W + GX), y: anchor.y + (row.get(n.id)! - top) * (H + GY), w: W, h: H, text: n.label, color: '#e8eaff' }));
   for (const [i, e] of edges.entries()) create.push({ tempId: `e${i}`, type: 'connector', x: 0, y: 0, w: 0, h: 0, from: e.from, to: e.to, text: e.label ?? '' });
   return { kind: 'diagram', label: `Diagram: ${d.nodes.length} nodes, ${edges.length} connections`, create, update: [] };
 }
