@@ -587,7 +587,7 @@ export class Engine {
       const x = p.x * z + this.px, y = p.y! * z + this.py;
       c.fillStyle = p.color; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 4, y + 16); c.lineTo(x + 9, y + 11); c.closePath(); c.fill();
       c.font = '12px system-ui'; const tw = c.measureText(p.name).width;
-      c.fillRect(x + 10, y + 12, tw + 10, 18); c.fillStyle = '#fff'; c.fillText(p.name, x + 15, y + 25);
+      c.fillRect(x + 10, y + 12, tw + 10, 18); c.fillStyle = '#fff'; c.textBaseline = 'middle'; c.fillText(p.name, x + 15, y + 21);
     }
     this.stats.visible = visible; this.stats.ms = performance.now() - t0;
   }
