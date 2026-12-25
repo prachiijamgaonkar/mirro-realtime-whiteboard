@@ -4,3 +4,6 @@ dist
 *.log
 
 deploy/prod.env
+
+# private practice notes
+docs/walkthrough.md
