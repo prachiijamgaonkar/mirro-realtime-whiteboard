@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
-import AppBar from '@mui/material/AppBar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Container from '@mui/material/Container';
@@ -8,16 +7,14 @@ import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
 import GroupIcon from '@mui/icons-material/GroupOutlined';
 import { api, setToken } from '../../api';
 import { go } from '../../router';
 import { toast, confirmDialog, promptDialog } from '../../ui';
-import { Bell } from '../../components/Bell';
-import { Logo } from '../../components/Logo';
 import { BoardCard } from './BoardCard';
+import { Header } from './Header';
 import { Members } from './Members';
 import { Starters } from './Starters';
 import { setStarter } from '../../templates';
@@ -65,14 +62,7 @@ export function HomePage() {
 
   return (
     <>
-      <AppBar position="static" color="inherit" elevation={0} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-        <Toolbar sx={{ gap: 1.5 }}>
-          <Logo size={28} /><Typography variant="h6" sx={{ flex: 1 }}>Mirro</Typography>
-          <Bell onOpen={(bid) => go(`#/b/${bid}`)} />
-          <Typography variant="body2" sx={{ color: 'text.secondary', display: { xs: 'none', sm: 'block' } }}>{me?.name}</Typography>
-          <Button color="inherit" variant="outlined" size="small" onClick={() => { setToken(null); location.reload(); }}>Log out</Button>
-        </Toolbar>
-      </AppBar>
+      <Header name={me?.name} onOpenBoard={(bid) => go(`#/b/${bid}`)} onLogout={() => { setToken(null); location.reload(); }} />
       <Container maxWidth="lg" sx={{ py: 4 }}>
         {mail && me && !me.email_verified && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={resend}>Send again</Button>}>Please confirm your email: we sent a link to {me.email}.</Alert>}
         <Typography variant="h4" component="h1">{me ? `Welcome, ${me.name.split(' ')[0]}` : 'Welcome'}</Typography>
