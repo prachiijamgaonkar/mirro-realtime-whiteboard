@@ -4,7 +4,7 @@ A realtime collaborative whiteboard with an AI facilitator. Many people edit one
 same time without conflicts, offline edits merge cleanly, and an AI facilitator clusters sticky notes,
 turns text into diagrams, summarises the board and reviews system designs.
 
-- **Realtime:** Yjs CRDT over WebSockets, live cursors, reconnect and offline merge, 2 sync instances over Redis.
+- **Realtime:** Yjs CRDT over WebSockets, live cursors, reconnect and offline merge, sync across instances over Redis.
 - **Canvas:** infinite pan/zoom, stickies, shapes, text, connectors, frames, per-user undo/redo, export (PNG/SVG/PDF), templates.
 - **Teams:** accounts, workspaces, owner/editor/commenter/viewer roles enforced on the server, share links.
 - **History:** snapshot compaction, named versions, restore.
@@ -116,12 +116,12 @@ Password for all: `Mirro-demo-2026`
 | M1 auth, workspaces, roles enforced on the server, share links | done |
 | M2 infinite canvas, shapes, stickies, text, connectors, frames, per-user undo/redo | done |
 | M3 CRDT sync, live cursors, concurrent editors, reconnect and offline merge | done |
-| M4 snapshot compaction, version history and restore, 2,000-object load under 2 s | done (timing measured on localhost) |
+| M4 snapshot compaction, version history and restore, 2,000-object load under 2 s | done (2,000 objects loaded in under 1 s on the live site, from one laptop) |
 | M5 comments, mentions, notifications | done |
 | M6 AI clustering, text to diagram, summary with action items; async, synced, undoable | done |
 | G1 export PNG/SVG/PDF, templates | done |
 | G2 smooth panning at 2,000 objects | done |
-| Bonus: voice to sticky notes, AI design critique, 2 sync instances over Redis | done |
+| Bonus: voice to sticky notes, AI design critique, 2 sync instances over Redis | done (2 instances run in the Docker setup; the live site runs 1) |
 | Extra: password reset, email confirmation, pinch-to-zoom | done; email needs `SMTP_URL`, pinch only tested with simulated touches |
 
 ## AI usage log
@@ -137,6 +137,7 @@ data only; placement, undo and permissions are ordinary code.
 | 22 Dec | deployment scripts, Gemini support, roles UI, error handling, move to MUI, password reset, pinch-to-zoom, templates | asked for a component library, standard errors and popups, and a fuller home page; screens checked in a browser |
 | 23 Dec | read-after-write fix across the two sync instances, template timing fix | checked voice notes with a real microphone; end-to-end run of roles, share links, versions, AI and 2,000 objects |
 | 25 Dec | Render deployment, email setup, disconnecting removed members, home page header and logout menu, phone layout, voice language, cursor labels, AI diagram layout | checked on the live site: email delivery, voice notes, two windows side by side, exported files, AI features |
+| 26 Dec | checking the documents against the code and the live setup | removing a member closed their open connection at once (local servers) |
 
 ## Known limitations
 

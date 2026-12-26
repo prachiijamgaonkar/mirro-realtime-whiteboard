@@ -78,7 +78,7 @@ Postgres, two tables (`shared/src/schema.sql`):
 
 **Loading** a board = latest `compact` snapshot, then replay `board_updates` newer than
 `up_to_update_id`. A 2,000-object board loads in ~0.2–0.6 s end to end (measured on the production
-build, localhost).
+build, localhost). On the live free-plan site it loaded in under 1 s (0.57–0.94 s, headless Chrome on one laptop).
 
 On first open the browser downloads that state as one gzipped HTTP response (`GET /api/boards/:id/state`,
 same role check), and the WebSocket handshake then exchanges only the difference. This matters behind
@@ -139,8 +139,10 @@ Roles are resolved on the server per request, never trusted from the client:
 Rendering is a single `<canvas>` with viewport culling; text and shadows are skipped at low zoom.
 Measured at 2,000 objects: ~0.3–5 ms per frame, ~0.6 ms while panning at 100%.
 
-**Role changes on open sockets:** the sync server re-checks each connection's role every 10 s and closes it
-(code 4003) if it changed; the client reloads with the new permissions. So revocation takes up to 10 s.
+**Role changes on open sockets:** when a member is removed, a role changes or a board is deleted, the API
+publishes a notice on Redis (`mirro:access`). Each sync server re-checks the affected connections at once and,
+if access changed, stops accepting their writes and closes them (code 4003); the client reloads with the new
+permissions. A re-check every 10 s is the backstop for a missed notice.
 
 **Errors:** every HTTP error is `{ "error": "message" }` (`shared/src/errors.ts`); unexpected ones are logged on the server
 and replaced by a generic message. In the browser, `api()` turns every failure into a readable `Error`; form
@@ -167,7 +169,7 @@ so the next request sees it even if it lands on the other sync instance.
 | Own Canvas2D renderer | 2,000 objects stay smooth | text editing and hit-testing are our own code |
 | AI returns a list of operations, our code does layout | undoable, predictable, survives bad model output | the model cannot control exact placement |
 | Comments and notifications poll | simple | up to 4 s delay |
-| Role re-check on open sockets every 10 s | no cross-service signalling | revocation takes up to 10 s |
+| Redis notice on access changes, plus a 10 s re-check | removed people are cut off at once | if a notice is missed, up to 10 s |
 | Roles checked in Postgres on every request | changes apply at once | one extra query per request |
 
 **Batched writes:** edits that arrive while a database write is running are merged into one update row and one Redis message.
